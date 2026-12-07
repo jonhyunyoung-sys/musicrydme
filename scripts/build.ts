@@ -15,7 +15,7 @@ fs.writeFileSync(
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
-// 3. Bun 네이티브 번들링 (TSX + CSS)
+// 3. Bun 네이티브 번들링 (TSX + CSS, 프로덕션 모드)
 const result = await Bun.build({
   entrypoints: [path.join(root, 'src', 'main.tsx')],
   outdir: outDir,
@@ -23,6 +23,9 @@ const result = await Bun.build({
   minify: true,
   sourcemap: 'none',
   naming: '[name].[ext]',
+  define: {
+    'process.env.NODE_ENV': '"production"',
+  },
 });
 
 if (!result.success) {
