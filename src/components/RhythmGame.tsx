@@ -43,6 +43,7 @@ interface RhythmGameProps {
   songZeroLocalMs: number;
   isLiveEnsemble: boolean;
   studentName: string;
+  forcedNotice?: string;
   onFinish: (stats: GameFinishedStats) => void;
   onExit: () => void;
 }
@@ -79,6 +80,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   songZeroLocalMs,
   isLiveEnsemble,
   studentName,
+  forcedNotice,
   onFinish,
   onExit,
 }) => {
@@ -96,6 +98,17 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   const [hitSoundOn, setHitSoundOn] = useState(true);
   const [easyMode, setEasyMode] = useState(false);
   const [needsAudioTap, setNeedsAudioTap] = useState(false);
+  const [showForcedNotice, setShowForcedNotice] = useState(Boolean(forcedNotice));
+
+  useEffect(() => {
+    if (!forcedNotice) {
+      setShowForcedNotice(false);
+      return;
+    }
+    setShowForcedNotice(true);
+    const t = window.setTimeout(() => setShowForcedNotice(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [forcedNotice]);
 
   // 리코더 운지표 관련 상태
   const [recorderSystem, setRecorderSystem] = useState<'german' | 'baroque'>('german');
@@ -736,8 +749,24 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontSize: 22 }}>{meta.emoji}</span>
           <div>
-            <div style={{ fontWeight: 800, fontSize: 15 }}>
-              학교 가는 길 · <span style={{ color: '#fde047' }}>{meta.name}</span>
+            <div style={{ fontWeight: 800, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span>
+                학교 가는 길 · <span style={{ color: '#fde047' }}>{meta.name}</span>
+              </span>
+              {isLiveEnsemble && (
+                <span
+                  style={{
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                  }}
+                >
+                  🔴 전체 합주
+                </span>
+              )}
             </div>
             <div style={{ fontSize: 12, color: '#94a3b8' }}>
               {studentName} · BPM {bpm} · {hud.partLabel} ({hud.playMeasure}/{built.totalMeasures}마디)
@@ -785,6 +814,22 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           }}
         />
       </div>
+
+      {/* 교사 전체 합주 강제 전환 알림 배너 */}
+      {showForcedNotice && forcedNotice && (
+        <div
+          style={{
+            background: 'linear-gradient(90deg, #2563eb, #7c3aed)',
+            color: '#fff',
+            padding: '8px 14px',
+            textAlign: 'center',
+            fontWeight: 800,
+            fontSize: 13,
+          }}
+        >
+          {forcedNotice}
+        </div>
+      )}
 
       {/* 브라우저 자동재생 차단 시 즉시 해제 버튼 */}
       {needsAudioTap && (

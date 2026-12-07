@@ -9,6 +9,8 @@ import {
   Users,
   AlertTriangle,
   Wifi,
+  Shuffle,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   buildScore,
@@ -55,6 +57,14 @@ interface ActiveSessionConfig {
   guideMode: 'backing' | 'full_guide' | 'silent_self';
   songZeroLocalMs: number;
   isLiveEnsemble: boolean;
+  forcedNotice?: string;
+}
+
+function pickRandomInstrument(exclude?: InstrumentId): InstrumentId {
+  const candidates = exclude
+    ? INSTRUMENTS.filter((item) => item.id !== exclude)
+    : INSTRUMENTS;
+  return candidates[Math.floor(Math.random() * candidates.length)].id;
 }
 
 export const StudentView: React.FC<StudentViewProps> = ({
@@ -62,7 +72,8 @@ export const StudentView: React.FC<StudentViewProps> = ({
   onRoomChange,
   gasStatus,
 }) => {
-  const [screen, setScreen] = useState<StudentScreen>('setup');
+  // 기본으로 대기실 입장 상태 + 6개 악기 중 랜덤 자동 배정
+  const [screen, setScreen] = useState<StudentScreen>('lobby');
   const [studentName, setStudentName] = useState(() => {
     try {
       return localStorage.getItem('musicrydme_student_name') || '';
@@ -70,14 +81,11 @@ export const StudentView: React.FC<StudentViewProps> = ({
       return '';
     }
   });
-  const [instrument, setInstrument] = useState<InstrumentId>(() => {
-    try {
-      const saved = localStorage.getItem('musicrydme_instrument') as InstrumentId | null;
-      return saved && INSTRUMENT_MAP[saved] ? saved : 'recorder_high';
-    } catch {
-      return 'recorder_high';
-    }
-  });
+  const [fallbackStudentName] = useState(
+    () => `학생 ${10 + Math.floor(Math.random() * 90)}`
+  );
+  const [instrument, setInstrument] = useState<InstrumentId>(() => pickRandomInstrument());
+  const [isRandomAssigned, setIsRandomAssigned] = useState(true);
 
   // 혼자 연습 설정 (교과서 원곡 기본 110 BPM)
   const [soloBpm, setSoloBpm] = useState(TEXTBOOK_ORIG_BPM);
@@ -88,43 +96,86 @@ export const StudentView: React.FC<StudentViewProps> = ({
   const [roster, setRoster] = useState<RosterStudent[]>([]);
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [syncError, setSyncError] = useState('');
+  const [lobbyNotice, setLobbyNotice] = useState('');
   const [activeSession, setActiveSession] = useState<ActiveSessionConfig | null>(null);
   const lastStartedSessionIdRef = useRef<string>('');
+  const previewTimersRef = useRef<number[]>([]);
+
+  // 폴링 루프에서 최신 상태를 안정적으로 참조하기 위한 refs
+  const screenRef = useRef<StudentScreen>(screen);
+  const activeSessionRef = useRef<ActiveSessionConfig | null>(activeSession);
+  const studentNameRef = useRef<string>(studentName);
+  const instrumentRef = useRef<InstrumentId>(instrument);
 
   // 결과 화면 상태
   const [lastResult, setLastResult] = useState<GameFinishedStats | null>(null);
   const [uploadState, setUploadState] = useState<'idle' | 'sending' | 'saved' | 'failed'>('idle');
 
+  const displayName = studentName.trim() || fallbackStudentName;
   const meta = INSTRUMENT_MAP[instrument];
   const scorePreview = useMemo(() => buildScore('full'), []);
 
   useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+
+  useEffect(() => {
+    activeSessionRef.current = activeSession;
+  }, [activeSession]);
+
+  useEffect(() => {
+    studentNameRef.current = studentName;
+  }, [studentName]);
+
+  useEffect(() => {
+    instrumentRef.current = instrument;
+  }, [instrument]);
+
+  useEffect(() => {
     try {
       localStorage.setItem('musicrydme_student_name', studentName);
-      localStorage.setItem('musicrydme_instrument', instrument);
     } catch {
       // ignore
     }
-  }, [studentName, instrument]);
+  }, [studentName]);
 
-  // 대기실(lobby)에 있을 때 교사 일제 시작 신호 폴링 & 출석 하트비트
+  const clearPreviewTimers = () => {
+    previewTimersRef.current.forEach((id) => window.clearTimeout(id));
+    previewTimersRef.current = [];
+  };
+
   useEffect(() => {
-    if (screen !== 'lobby') return;
+    return () => clearPreviewTimers();
+  }, []);
+
+  // 어느 화면(대기실 / 혼자 연습 / 악기 설정 / 결과 화면)에 있든 교사 전체 합주 신호를 상시 수신
+  useEffect(() => {
     let alive = true;
 
     const poll = async () => {
       try {
-        const res = await joinRoom(
-          room,
-          studentName.trim() || '익명 학생',
-          instrument,
-          'ready'
-        );
+        const curScreen = screenRef.current;
+        const curSession = activeSessionRef.current;
+        const curName = studentNameRef.current.trim() || fallbackStudentName;
+        const curInstrument = instrumentRef.current;
+        const readyState =
+          curScreen === 'playing'
+            ? curSession?.isLiveEnsemble
+              ? 'playing'
+              : 'practicing'
+            : 'ready';
+
+        const res = await joinRoom(room, curName, curInstrument, readyState);
         if (!alive) return;
         setSyncError('');
         setRoster(res.roster || []);
         setRoomState(res.state);
 
+        // 비동기 응답 후 최신 화면/세션 상태 재확인
+        const latestScreen = screenRef.current;
+        const latestSession = activeSessionRef.current;
+
+        // 1. 교사가 전체 합주 시작 신호를 보냈을 때 -> 하던 작업 즉시 중지 후 리듬게임 시작 화면으로 강제 전환
         if (
           res.state &&
           res.state.status === 'playing' &&
@@ -135,7 +186,18 @@ export const StudentView: React.FC<StudentViewProps> = ({
           // 이미 40초 이상 지난 오래된 세션은 무시
           if (Date.now() - localStart < 40000) {
             lastStartedSessionIdRef.current = res.state.sessionId;
+
+            // 진행 중이던 혼자 연습 음원 / 미리듣기 즉시 강제 종료
+            clearPreviewTimers();
+            textbookAudio.stop();
             ensembleSynth.ensureContext();
+
+            const wasInterrupted = latestScreen !== 'lobby';
+            const forcedNotice = wasInterrupted
+              ? '📢 선생님이 전체 합주를 시작했어요! 진행 중이던 화면을 멈추고 합주 리듬게임으로 전환했습니다.'
+              : '📢 선생님이 전체 합주를 시작했어요! 카운트다운에 맞춰 함께 연주해요!';
+
+            setLobbyNotice('');
             setActiveSession({
               sessionId: res.state.sessionId,
               bpm: res.state.bpm || TEXTBOOK_ORIG_BPM,
@@ -149,9 +211,24 @@ export const StudentView: React.FC<StudentViewProps> = ({
               guideMode: res.state.guideMode || 'backing',
               songZeroLocalMs: localStart,
               isLiveEnsemble: true,
+              forcedNotice,
             });
             setScreen('playing');
+            return;
           }
+        }
+
+        // 2. 전체 합주 연주 중 교사가 [합주 중지]를 누르면 즉시 멈추고 대기실로 복귀
+        if (
+          latestScreen === 'playing' &&
+          latestSession?.isLiveEnsemble &&
+          res.state &&
+          res.state.status === 'lobby'
+        ) {
+          textbookAudio.stop();
+          setActiveSession(null);
+          setLobbyNotice('선생님이 합주를 중지하여 대기실로 돌아왔습니다.');
+          setScreen('lobby');
         }
       } catch (err) {
         if (!alive) return;
@@ -165,43 +242,55 @@ export const StudentView: React.FC<StudentViewProps> = ({
     };
 
     poll();
-    const timer = window.setInterval(poll, 1400);
+    const timer = window.setInterval(poll, 1200);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [screen, room, studentName, instrument]);
+  }, [room, instrument, fallbackStudentName]);
 
   const previewInstrumentSound = (id: InstrumentId) => {
+    clearPreviewTimers();
     ensembleSynth.ensureContext();
+    const schedule = (fn: () => void, ms: number) => {
+      const tid = window.setTimeout(fn, ms);
+      previewTimersRef.current.push(tid);
+    };
     if (id === 'recorder_high') {
       ensembleSynth.playNote(id, ['G4'], 0.28, 0.6);
-      setTimeout(() => ensembleSynth.playNote(id, ['B4'], 0.25, 0.6), 220);
-      setTimeout(() => ensembleSynth.playNote(id, ['C5'], 0.4, 0.6), 420);
+      schedule(() => ensembleSynth.playNote(id, ['B4'], 0.25, 0.6), 220);
+      schedule(() => ensembleSynth.playNote(id, ['C5'], 0.4, 0.6), 420);
     } else if (id === 'recorder_low') {
       ensembleSynth.playNote(id, ['E4'], 0.3, 0.6);
-      setTimeout(() => ensembleSynth.playNote(id, ['G4'], 0.4, 0.6), 240);
+      schedule(() => ensembleSynth.playNote(id, ['G4'], 0.4, 0.6), 240);
     } else if (id === 'accordion') {
       ensembleSynth.playNote(id, ['C4'], 0.3, 0.6);
-      setTimeout(() => ensembleSynth.playNote(id, ['E4', 'G4'], 0.45, 0.6), 260);
+      schedule(() => ensembleSynth.playNote(id, ['E4', 'G4'], 0.45, 0.6), 260);
     } else if (id === 'xylophone') {
       ensembleSynth.playNote(id, ['E4'], 0.2, 0.65);
-      setTimeout(() => ensembleSynth.playNote(id, ['G4'], 0.2, 0.65), 150);
-      setTimeout(() => ensembleSynth.playNote(id, ['C5'], 0.35, 0.65), 300);
+      schedule(() => ensembleSynth.playNote(id, ['G4'], 0.2, 0.65), 150);
+      schedule(() => ensembleSynth.playNote(id, ['C5'], 0.35, 0.65), 300);
     } else if (id === 'snare_drum') {
       ensembleSynth.playNote(id, ['SNARE'], 0.15, 0.7);
-      setTimeout(() => ensembleSynth.playNote(id, ['SNARE'], 0.15, 0.7), 160);
+      schedule(() => ensembleSynth.playNote(id, ['SNARE'], 0.15, 0.7), 160);
     } else {
       ensembleSynth.playNote(id, ['BASS'], 0.3, 0.85);
     }
   };
 
+  const selectInstrument = (id: InstrumentId, isRandom = false) => {
+    setInstrument(id);
+    setIsRandomAssigned(isRandom);
+    previewInstrumentSound(id);
+  };
+
+  const rerollRandomInstrument = () => {
+    const next = pickRandomInstrument(instrument);
+    selectInstrument(next, true);
+  };
+
   const enterLobby = () => {
     ensembleSynth.ensureContext();
-    if (!studentName.trim()) {
-      alert('이름이나 번호를 입력해 주세요! (예: 5번 민수)');
-      return;
-    }
     setScreen('lobby');
   };
 
@@ -238,7 +327,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
         await submitPerformanceResult({
           sessionId: activeSession.sessionId,
           room,
-          studentName: studentName.trim() || '익명 학생',
+          studentName: displayName,
           instrument,
           bpm: activeSession.bpm,
           section: activeSession.section,
@@ -261,6 +350,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
   if (screen === 'playing' && activeSession) {
     return (
       <RhythmGame
+        key={activeSession.sessionId}
         instrument={instrument}
         bpm={activeSession.bpm}
         section={activeSession.section}
@@ -268,9 +358,14 @@ export const StudentView: React.FC<StudentViewProps> = ({
         guideMode={activeSession.guideMode}
         songZeroLocalMs={activeSession.songZeroLocalMs}
         isLiveEnsemble={activeSession.isLiveEnsemble}
-        studentName={studentName.trim() || '학생'}
+        studentName={displayName}
+        forcedNotice={activeSession.forcedNotice}
         onFinish={handleFinish}
-        onExit={() => setScreen(activeSession.isLiveEnsemble ? 'lobby' : 'setup')}
+        onExit={() => {
+          textbookAudio.stop();
+          setActiveSession(null);
+          setScreen('lobby');
+        }}
       />
     );
   }
@@ -425,7 +520,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
     });
 
     return (
-      <div className="container" style={{ maxWidth: 820 }}>
+      <div className="container" style={{ maxWidth: 860 }}>
         <div className="card" style={{ padding: 26 }}>
           <div
             style={{
@@ -434,24 +529,49 @@ export const StudentView: React.FC<StudentViewProps> = ({
               justifyContent: 'space-between',
               gap: 12,
               flexWrap: 'wrap',
-              marginBottom: 18,
+              marginBottom: 16,
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className="pulse-dot" style={{ background: '#10b981' }} />
                 <span style={{ fontWeight: 800, color: '#059669', fontSize: 14 }}>
-                  교사 일제 시작 신호 대기 중 (방 코드: {room})
+                  합주 대기실 자동 입장 완료 · 교사 시작 신호 대기 중 (방 코드: {room})
+                </span>
+                <span className={`badge ${isRandomAssigned ? 'badge-blue' : 'badge-green'}`}>
+                  {isRandomAssigned ? '🎲 랜덤 악기 배정됨' : '직접 선택한 악기'}
                 </span>
               </div>
               <h2 className="font-display" style={{ margin: '6px 0 0', fontSize: 28 }}>
-                {meta.emoji} {studentName} · {meta.name} 준비 완료!
+                {meta.emoji} {displayName} · <span style={{ color: meta.color }}>{meta.name}</span> 준비 완료!
               </h2>
             </div>
-            <button className="btn btn-ghost" onClick={() => setScreen('setup')}>
-              악기/이름 변경
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-ghost" onClick={rerollRandomInstrument}>
+                <Shuffle size={16} /> 랜덤 다시 뽑기
+              </button>
+              <button className="btn btn-ghost" onClick={() => setScreen('setup')}>
+                <SlidersHorizontal size={16} /> 연습 상세 설정
+              </button>
+            </div>
           </div>
+
+          {lobbyNotice && (
+            <div
+              style={{
+                background: '#eff6ff',
+                border: '1px solid #93c5fd',
+                borderRadius: 14,
+                padding: '10px 14px',
+                marginBottom: 14,
+                color: '#1d4ed8',
+                fontSize: 13,
+                fontWeight: 700,
+              }}
+            >
+              ℹ️ {lobbyNotice}
+            </div>
+          )}
 
           {syncError && (
             <div
@@ -474,6 +594,62 @@ export const StudentView: React.FC<StudentViewProps> = ({
             </div>
           )}
 
+          {/* 대기실 내 간편 이름 / 방 코드 입력 */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '2fr 1fr',
+              gap: 10,
+              marginBottom: 16,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 14,
+              padding: 12,
+            }}
+          >
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 4, color: '#475569' }}>
+                내 이름 (미입력 시 &apos;{fallbackStudentName}&apos;)
+              </label>
+              <input
+                type="text"
+                value={studentName}
+                onChange={(e) => setStudentName(e.target.value)}
+                placeholder="예: 3번 김민수"
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  border: '1.5px solid #cbd5e1',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  background: '#fff',
+                }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 4, color: '#475569' }}>
+                학급 방 코드
+              </label>
+              <input
+                type="text"
+                value={room}
+                onChange={(e) => onRoomChange(e.target.value.toUpperCase())}
+                placeholder="5-1"
+                style={{
+                  width: '100%',
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  border: '1.5px solid #cbd5e1',
+                  fontSize: 14,
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  background: '#fff',
+                }}
+              />
+            </div>
+          </div>
+
           {/* 대기 안내 박스 */}
           <div
             style={{
@@ -485,7 +661,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
             }}
           >
             <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 6 }}>
-              📢 선생님이 [일제 합주 시작!]을 누르면 4박 카운트인 후 자동으로 시작됩니다!
+              📢 선생님이 [일제 합주 시작!]을 누르면 혼자 연습 중이어도 자동으로 멈추고 합주가 시작됩니다!
             </div>
             <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.6 }}>
               • 소리가 잘 들리는지 아래 <strong>[내 악기 소리 테스트]</strong>를 눌러 확인하세요.
@@ -506,40 +682,57 @@ export const StudentView: React.FC<StudentViewProps> = ({
             </div>
           </div>
 
-          {/* 우리 반 악기별 접속 현황 */}
+          {/* 우리 반 악기별 접속 현황 + 원클릭 악기 변경 */}
           <div>
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: 8,
-                fontWeight: 800,
+                flexWrap: 'wrap',
                 marginBottom: 10,
               }}
             >
-              <Users size={18} color="#2563eb" />
-              <span>함께 기다리는 우리 반 친구들 ({roster.length}명)</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800 }}>
+                <Users size={18} color="#2563eb" />
+                <span>우리 반 악기별 접속 현황 ({roster.length}명)</span>
+              </div>
+              <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
+                다른 악기 카드를 누르면 대기실에서 바로 변경할 수 있어요
+              </span>
             </div>
             <div className="grid-instruments">
-              {INSTRUMENTS.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    background: item.id === instrument ? '#eff6ff' : '#f8fafc',
-                    border:
-                      item.id === instrument ? `2px solid ${item.color}` : '1px solid #e2e8f0',
-                    borderRadius: 14,
-                    padding: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
-                    <span>
-                      {item.emoji} {item.shortName}
-                    </span>
-                    <span style={{ color: item.color }}>{countsByInst[item.id] || 0}명</span>
-                  </div>
-                </div>
-              ))}
+              {INSTRUMENTS.map((item) => {
+                const selected = item.id === instrument;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectInstrument(item.id, false)}
+                    style={{
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      background: selected ? `${item.color}14` : '#f8fafc',
+                      border: selected ? `2.5px solid ${item.color}` : '1px solid #e2e8f0',
+                      borderRadius: 14,
+                      padding: 12,
+                      transition: 'all 0.12s ease',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                      <span style={{ color: '#0f172a' }}>
+                        {item.emoji} {item.shortName}
+                        {selected ? ' ✓' : ''}
+                      </span>
+                      <span style={{ color: item.color }}>{countsByInst[item.id] || 0}명</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                      {item.roleDesc}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -655,10 +848,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
                 type="button"
                 className={`inst-card ${selected ? 'selected' : ''}`}
                 style={{ ['--inst-color' as string]: item.color }}
-                onClick={() => {
-                  setInstrument(item.id);
-                  previewInstrumentSound(item.id);
-                }}
+                onClick={() => selectInstrument(item.id, false)}
               >
                 <div
                   style={{
@@ -713,7 +903,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
             style={{ fontSize: 17, padding: '14px 28px' }}
             onClick={enterLobby}
           >
-            <Radio size={19} /> 합주 대기실 입장 (교사 신호 대기)
+            <Radio size={19} /> 합주 대기실로 돌아가기
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
