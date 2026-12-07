@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Volume2, VolumeX, Sparkles, LogOut, Music2 } from 'lucide-react';
+import { Volume2, VolumeX, Sparkles, LogOut, Music2, SlidersHorizontal } from 'lucide-react';
 import {
   buildScore,
   INSTRUMENT_MAP,
@@ -45,6 +45,7 @@ interface RhythmGameProps {
   studentName: string;
   forcedNotice?: string;
   onFinish: (stats: GameFinishedStats) => void;
+  onOpenSoloSettings?: () => void;
   onExit: () => void;
 }
 
@@ -82,6 +83,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   studentName,
   forcedNotice,
   onFinish,
+  onOpenSoloSettings,
   onExit,
 }) => {
   const meta = INSTRUMENT_MAP[instrument];
@@ -785,6 +787,23 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             <div style={{ fontSize: 11, color: '#94a3b8' }}>콤보</div>
             <div style={{ fontWeight: 900, fontSize: 20, color: '#fde047' }}>{hud.combo}</div>
           </div>
+          {!isLiveEnsemble && onOpenSoloSettings && (
+            <button
+              className="btn btn-ghost"
+              style={{
+                padding: '7px 11px',
+                fontSize: 12,
+                background: 'rgba(250, 204, 21, 0.16)',
+                color: '#fde047',
+              }}
+              onClick={() => {
+                textbookAudio.stop();
+                onOpenSoloSettings();
+              }}
+            >
+              <SlidersHorizontal size={14} /> 연습 설정
+            </button>
+          )}
           <button
             className="btn btn-ghost"
             style={{

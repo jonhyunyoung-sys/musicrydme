@@ -1268,9 +1268,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
               📱 QR코드로 바로 합주 입장!
             </h3>
             <p style={{ margin: '0 0 16px', fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
-              접속하면 <strong>{teacherGrade}학년 {teacherClass}반</strong>이 자동 선택되고 랜덤 악기가 배정됩니다.
+              접속하면 <strong>{teacherGrade}학년 {teacherClass}반</strong>이 자동 선택됩니다.
               <br />
-              드롭다운에서 <strong>출석번호</strong>만 고르면 바로 준비 완료!
+              드롭다운에서 <strong>출석번호</strong>를 고르고 입장하면 랜덤 악기가 배정돼요!
             </p>
 
             {studentQrDataUri && (

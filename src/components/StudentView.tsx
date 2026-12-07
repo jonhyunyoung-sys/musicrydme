@@ -9,8 +9,8 @@ import {
   Users,
   AlertTriangle,
   Wifi,
-  Shuffle,
-  SlidersHorizontal,
+  ArrowLeft,
+  UserCog,
 } from 'lucide-react';
 import {
   buildScore,
@@ -47,7 +47,7 @@ interface StudentViewProps {
   gasStatus: GasConnectionStatus;
 }
 
-type StudentScreen = 'setup' | 'lobby' | 'playing' | 'result';
+type StudentScreen = 'entry' | 'lobby' | 'solo_setup' | 'playing' | 'result';
 
 interface ActiveSessionConfig {
   sessionId: string;
@@ -86,8 +86,9 @@ export const StudentView: React.FC<StudentViewProps> = ({
   onRoomChange,
   gasStatus,
 }) => {
-  // 기본으로 대기실 입장 상태 + 6개 악기 중 랜덤 자동 배정
-  const [screen, setScreen] = useState<StudentScreen>('lobby');
+  // 입장 전 학반번호 입력 화면부터 시작 (입장 시 랜덤 악기 자동 배정 상태로 대기실 입장)
+  const [screen, setScreen] = useState<StudentScreen>('entry');
+  const [entryError, setEntryError] = useState('');
   const { grade, classNum } = useMemo(() => parseGradeClass(room), [room]);
   const [attendanceNum, setAttendanceNum] = useState<string>(() => {
     try {
@@ -189,8 +190,11 @@ export const StudentView: React.FC<StudentViewProps> = ({
     return () => clearPreviewTimers();
   }, []);
 
-  // 어느 화면(대기실 / 혼자 연습 / 악기 설정 / 결과 화면)에 있든 교사 전체 합주 신호를 상시 수신
+  // 대기실 입장 이후에는 어느 화면(대기실 / 혼자 연습 설정 / 혼자 연습 중 / 결과 화면)에 있든 교사 전체 합주 신호를 상시 수신
+  const hasEnteredRoom = screen !== 'entry';
+
   useEffect(() => {
+    if (!hasEnteredRoom) return;
     let alive = true;
 
     const poll = async () => {
@@ -288,7 +292,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [room, instrument, attendanceNum, fallbackCode]);
+  }, [hasEnteredRoom, room, instrument, attendanceNum, fallbackCode]);
 
   const previewInstrumentSound = (id: InstrumentId) => {
     clearPreviewTimers();
@@ -325,12 +329,12 @@ export const StudentView: React.FC<StudentViewProps> = ({
     previewInstrumentSound(id);
   };
 
-  const rerollRandomInstrument = () => {
-    const next = pickRandomInstrument(instrument);
-    selectInstrument(next, true);
-  };
-
   const enterLobby = () => {
+    if (!attendanceNum) {
+      setEntryError('출석번호를 선택해 주세요!');
+      return;
+    }
+    setEntryError('');
     ensembleSynth.ensureContext();
     setScreen('lobby');
   };
@@ -402,6 +406,15 @@ export const StudentView: React.FC<StudentViewProps> = ({
         studentName={displayName}
         forcedNotice={activeSession.forcedNotice}
         onFinish={handleFinish}
+        onOpenSoloSettings={
+          !activeSession.isLiveEnsemble
+            ? () => {
+                textbookAudio.stop();
+                setActiveSession(null);
+                setScreen('solo_setup');
+              }
+            : undefined
+        }
         onExit={() => {
           textbookAudio.stop();
           setActiveSession(null);
@@ -545,8 +558,8 @@ export const StudentView: React.FC<StudentViewProps> = ({
             <button className="btn btn-accent" onClick={startSoloPractice}>
               <RotateCcw size={17} /> 혼자 다시 연습하기
             </button>
-            <button className="btn btn-ghost" onClick={() => setScreen('setup')}>
-              악기 바꾸기
+            <button className="btn btn-ghost" onClick={() => setScreen('solo_setup')}>
+              혼자 연습 설정
             </button>
           </div>
         </div>
@@ -577,7 +590,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className="pulse-dot" style={{ background: '#10b981' }} />
                 <span style={{ fontWeight: 800, color: '#059669', fontSize: 14 }}>
-                  합주 대기실 자동 입장 완료 · 교사 시작 신호 대기 중 (방 코드: {room})
+                  합주 대기실 입장 완료 · 교사 시작 신호 대기 중 ({grade}학년 {classNum}반)
                 </span>
                 <span className={`badge ${isRandomAssigned ? 'badge-blue' : 'badge-green'}`}>
                   {isRandomAssigned ? '🎲 랜덤 악기 배정됨' : '직접 선택한 악기'}
@@ -587,14 +600,9 @@ export const StudentView: React.FC<StudentViewProps> = ({
                 {meta.emoji} {displayName} · <span style={{ color: meta.color }}>{meta.name}</span> 준비 완료!
               </h2>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn btn-ghost" onClick={rerollRandomInstrument}>
-                <Shuffle size={16} /> 랜덤 다시 뽑기
-              </button>
-              <button className="btn btn-ghost" onClick={() => setScreen('setup')}>
-                <SlidersHorizontal size={16} /> 연습 상세 설정
-              </button>
-            </div>
+            <button className="btn btn-ghost" onClick={() => setScreen('entry')}>
+              <UserCog size={16} /> 학반번호 변경
+            </button>
           </div>
 
           {lobbyNotice && (
@@ -635,148 +643,6 @@ export const StudentView: React.FC<StudentViewProps> = ({
             </div>
           )}
 
-          {/* 대기실 내 학년 / 반 / 출석번호 드롭다운 선택 */}
-          <div
-            style={{
-              background: attendanceNum ? '#f8fafc' : '#eff6ff',
-              border: attendanceNum ? '1px solid #e2e8f0' : '2px solid #3b82f6',
-              borderRadius: 16,
-              padding: 14,
-              marginBottom: 16,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                flexWrap: 'wrap',
-                marginBottom: 10,
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
-                🎓 내 학년 · 반 · 출석번호 선택
-              </span>
-              {!attendanceNum ? (
-                <span className="badge badge-blue">출석번호를 선택해 주세요!</span>
-              ) : (
-                <span className="badge badge-green">
-                  <CheckCircle2 size={13} /> {displayName} 설정 완료
-                </span>
-              )}
-            </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: 10,
-              }}
-            >
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    fontWeight: 800,
-                    marginBottom: 4,
-                    color: '#475569',
-                  }}
-                >
-                  학년
-                </label>
-                <select
-                  value={grade}
-                  onChange={(e) => handleGradeChange(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    border: '2px solid #cbd5e1',
-                    fontSize: 15,
-                    fontWeight: 800,
-                    background: '#fff',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {GRADE_OPTIONS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}학년
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    fontWeight: 800,
-                    marginBottom: 4,
-                    color: '#475569',
-                  }}
-                >
-                  반
-                </label>
-                <select
-                  value={classNum}
-                  onChange={(e) => handleClassChange(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    border: '2px solid #cbd5e1',
-                    fontSize: 15,
-                    fontWeight: 800,
-                    background: '#fff',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {CLASS_OPTIONS.map((c) => (
-                    <option key={c} value={c}>
-                      {c}반
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    fontWeight: 800,
-                    marginBottom: 4,
-                    color: attendanceNum ? '#475569' : '#2563eb',
-                  }}
-                >
-                  출석번호
-                </label>
-                <select
-                  value={attendanceNum}
-                  onChange={(e) => setAttendanceNum(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    border: attendanceNum ? '2px solid #cbd5e1' : '2px solid #2563eb',
-                    fontSize: 15,
-                    fontWeight: 800,
-                    background: '#fff',
-                    color: attendanceNum ? '#0f172a' : '#2563eb',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="">번호 선택</option>
-                  {NUMBER_OPTIONS.map((n) => (
-                    <option key={n} value={String(n)}>
-                      {n}번
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
           {/* 대기 안내 박스 */}
           <div
             style={{
@@ -803,7 +669,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
               >
                 <Volume2 size={17} /> 내 악기 소리 테스트
               </button>
-              <button className="btn btn-accent" onClick={startSoloPractice}>
+              <button className="btn btn-accent" onClick={() => setScreen('solo_setup')}>
                 <Play size={17} /> 기다리는 동안 혼자 연습
               </button>
             </div>
@@ -867,16 +733,217 @@ export const StudentView: React.FC<StudentViewProps> = ({
     );
   }
 
-  // 기본 화면: 이름 입력 + 6개 악기 선택
+  // 기다리는 동안 혼자 연습 설정 화면 (기존 연습 상세 설정을 이곳으로 통합)
+  if (screen === 'solo_setup') {
+    return (
+      <div className="container">
+        <div className="card" style={{ padding: 24, marginBottom: 18 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              marginBottom: 18,
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <span className="pulse-dot" style={{ background: '#10b981' }} />
+                <span style={{ fontWeight: 800, color: '#059669', fontSize: 13 }}>
+                  교사 시작 신호 계속 대기 중 · 합주 시작 시 자동 전환 ({displayName})
+                </span>
+              </div>
+              <h2 className="font-display" style={{ margin: 0, fontSize: 28 }}>
+                🎧 기다리는 동안 혼자 연습
+              </h2>
+              <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 14 }}>
+                연습할 악기, 교과서 음원, 연주 구간, 빠르기를 골라 혼자 연습해 보세요!
+              </p>
+            </div>
+            <button className="btn btn-ghost" onClick={() => setScreen('lobby')}>
+              <ArrowLeft size={16} /> 대기실로 돌아가기
+            </button>
+          </div>
+
+          {/* 1. 6개 악기 선택 카드 */}
+          <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 10 }}>
+            1. 연습할 악기 선택 (카드를 누르면 소리를 미리 들을 수 있어요!)
+          </div>
+          <div className="grid-instruments" style={{ marginBottom: 20 }}>
+            {INSTRUMENTS.map((item) => {
+              const selected = item.id === instrument;
+              const noteCount = scorePreview.notesByInstrument[item.id].length;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`inst-card ${selected ? 'selected' : ''}`}
+                  style={{ ['--inst-color' as string]: item.color }}
+                  onClick={() => selectInstrument(item.id, false)}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span style={{ fontSize: 28 }}>{item.emoji}</span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 800,
+                        color: item.color,
+                        background: `${item.color}18`,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      전곡 {noteCount}노트
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: 17, color: '#0f172a' }}>
+                    {item.name}
+                  </div>
+                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>
+                    {item.roleDesc}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                    키보드: {item.laneKeys.join(' · ')}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 2. 음원 / 구간 / 빠르기 상세 설정 */}
+          <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 10 }}>
+            2. 교과서 음원 · 연주 구간 · 빠르기 설정
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: 12,
+              marginBottom: 22,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 16,
+              padding: 14,
+            }}
+          >
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 6, color: '#475569' }}>
+                교과서 음원 선택
+              </label>
+              <select
+                value={soloTrackMode}
+                onChange={(e) => setSoloTrackMode(e.target.value as TextbookTrackMode)}
+                style={{
+                  width: '100%',
+                  padding: '11px 12px',
+                  borderRadius: 12,
+                  border: '2px solid #cbd5e1',
+                  fontWeight: 700,
+                  fontSize: 14,
+                  background: '#fff',
+                }}
+              >
+                {TRACK_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    🎵 {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 6, color: '#475569' }}>
+                연주 구간 선택
+              </label>
+              <select
+                value={soloSection}
+                onChange={(e) => setSoloSection(e.target.value as SectionMode)}
+                style={{
+                  width: '100%',
+                  padding: '11px 12px',
+                  borderRadius: 12,
+                  border: '2px solid #cbd5e1',
+                  fontWeight: 700,
+                  fontSize: 14,
+                  background: '#fff',
+                }}
+              >
+                {SECTION_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 6, color: '#475569' }}>
+                빠르기 (BPM)
+              </label>
+              <select
+                value={soloBpm}
+                onChange={(e) => setSoloBpm(Number(e.target.value))}
+                style={{
+                  width: '100%',
+                  padding: '11px 12px',
+                  borderRadius: 12,
+                  border: '2px solid #cbd5e1',
+                  fontWeight: 700,
+                  fontSize: 14,
+                  background: '#fff',
+                }}
+              >
+                <option value={82}>느리게 연습 (82 BPM)</option>
+                <option value={94}>보통 연습 (94 BPM)</option>
+                <option value={110}>교과서 원곡 빠르기 (110 BPM)</option>
+              </select>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              paddingTop: 14,
+              borderTop: '1px solid #e2e8f0',
+            }}
+          >
+            <button className="btn btn-ghost" onClick={() => setScreen('lobby')}>
+              <ArrowLeft size={17} /> 대기실로 돌아가기
+            </button>
+            <button
+              className="btn btn-accent"
+              style={{ fontSize: 17, padding: '14px 28px' }}
+              onClick={startSoloPractice}
+            >
+              <Play size={19} /> 혼자 연습 시작하기 (교과서 음원)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 기본 첫 화면 (entry): 대기실 입장 전 학년 · 반 · 출석번호 입력
   return (
-    <div className="container">
-      <div className="card" style={{ padding: 24, marginBottom: 18 }}>
+    <div className="container" style={{ maxWidth: 600 }}>
+      <div className="card" style={{ padding: 28, marginTop: 12 }}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-start',
-            gap: 12,
+            gap: 10,
             flexWrap: 'wrap',
             marginBottom: 18,
           }}
@@ -885,35 +952,32 @@ export const StudentView: React.FC<StudentViewProps> = ({
             <span className="badge badge-blue" style={{ marginBottom: 8 }}>
               지학사 5학년 음악 76~77쪽
             </span>
-            <h1 className="font-display" style={{ margin: 0, fontSize: 32 }}>
-              학교 가는 길 · 기악합주 리듬게임
+            <h1 className="font-display" style={{ margin: 0, fontSize: 30 }}>
+              학교 가는 길 · 기악합주 입장
             </h1>
             <p style={{ margin: '6px 0 0', color: '#475569', fontSize: 14 }}>
-              내가 연주할 악기를 고르고 합주 대기실에 입장하세요. 선생님이 시작을 누르면 반 전체가
-              일제히 합주합니다!
+              학년 · 반 · 출석번호를 선택하고 합주 대기실에 입장하세요!
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Wifi size={16} color={gasStatus === 'connected' ? '#10b981' : '#f59e0b'} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Wifi size={15} color={gasStatus === 'connected' ? '#10b981' : '#f59e0b'} />
             <span
               className={`badge ${
                 gasStatus === 'connected' ? 'badge-green' : 'badge-amber'
               }`}
             >
-              {gasStatus === 'connected'
-                ? '실시간 합주 서버 연결됨'
-                : '혼자 연습 가능 (서버 배포 대기)'}
+              {gasStatus === 'connected' ? '합주 서버 연결됨' : '연결 확인 중'}
             </span>
           </div>
         </div>
 
-        {/* 학생 정보: 학년 / 반 / 출석번호 드롭다운 */}
+        {/* 학년 / 반 / 출석번호 드롭다운 */}
         <div
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
             gap: 12,
-            marginBottom: 20,
+            marginBottom: 14,
           }}
         >
           <div>
@@ -927,12 +991,13 @@ export const StudentView: React.FC<StudentViewProps> = ({
               onChange={(e) => handleGradeChange(Number(e.target.value))}
               style={{
                 width: '100%',
-                padding: '12px 14px',
+                padding: '13px 12px',
                 borderRadius: 12,
                 border: '2px solid #cbd5e1',
-                fontSize: 15,
+                fontSize: 16,
                 fontWeight: 800,
                 background: '#fff',
+                cursor: 'pointer',
               }}
             >
               {GRADE_OPTIONS.map((g) => (
@@ -953,12 +1018,13 @@ export const StudentView: React.FC<StudentViewProps> = ({
               onChange={(e) => handleClassChange(Number(e.target.value))}
               style={{
                 width: '100%',
-                padding: '12px 14px',
+                padding: '13px 12px',
                 borderRadius: 12,
                 border: '2px solid #cbd5e1',
-                fontSize: 15,
+                fontSize: 16,
                 fontWeight: 800,
                 background: '#fff',
+                cursor: 'pointer',
               }}
             >
               {CLASS_OPTIONS.map((c) => (
@@ -970,21 +1036,36 @@ export const StudentView: React.FC<StudentViewProps> = ({
           </div>
           <div>
             <label
-              style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 6 }}
+              style={{
+                display: 'block',
+                fontSize: 13,
+                fontWeight: 800,
+                marginBottom: 6,
+                color: attendanceNum ? '#0f172a' : '#2563eb',
+              }}
             >
               출석번호
             </label>
             <select
               value={attendanceNum}
-              onChange={(e) => setAttendanceNum(e.target.value)}
+              onChange={(e) => {
+                setAttendanceNum(e.target.value);
+                if (e.target.value) setEntryError('');
+              }}
               style={{
                 width: '100%',
-                padding: '12px 14px',
+                padding: '13px 12px',
                 borderRadius: 12,
-                border: attendanceNum ? '2px solid #cbd5e1' : '2px solid #2563eb',
-                fontSize: 15,
+                border: entryError
+                  ? '2px solid #ef4444'
+                  : attendanceNum
+                  ? '2px solid #cbd5e1'
+                  : '2px solid #2563eb',
+                fontSize: 16,
                 fontWeight: 800,
                 background: '#fff',
+                color: attendanceNum ? '#0f172a' : '#2563eb',
+                cursor: 'pointer',
               }}
             >
               <option value="">번호 선택</option>
@@ -997,133 +1078,42 @@ export const StudentView: React.FC<StudentViewProps> = ({
           </div>
         </div>
 
-        {/* 6개 악기 선택 카드 */}
-        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 10 }}>
-          1. 연주할 악기 선택 (카드를 누르면 소리를 미리 들을 수 있어요!)
-        </div>
-        <div className="grid-instruments" style={{ marginBottom: 22 }}>
-          {INSTRUMENTS.map((item) => {
-            const selected = item.id === instrument;
-            const noteCount = scorePreview.notesByInstrument[item.id].length;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`inst-card ${selected ? 'selected' : ''}`}
-                style={{ ['--inst-color' as string]: item.color }}
-                onClick={() => selectInstrument(item.id, false)}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: 6,
-                  }}
-                >
-                  <span style={{ fontSize: 28 }}>{item.emoji}</span>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: item.color,
-                      background: `${item.color}18`,
-                      padding: '3px 8px',
-                      borderRadius: 999,
-                    }}
-                  >
-                    전곡 {noteCount}노트
-                  </span>
-                </div>
-                <div style={{ fontWeight: 800, fontSize: 17, color: '#0f172a' }}>
-                  {item.name}
-                </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>
-                  {item.roleDesc}
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
-                  키보드: {item.laneKeys.join(' · ')}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        {entryError && (
+          <div
+            style={{
+              color: '#dc2626',
+              fontSize: 13,
+              fontWeight: 800,
+              marginBottom: 14,
+            }}
+          >
+            ⚠️ {entryError}
+          </div>
+        )}
 
-        {/* 입장 버튼 + 혼자 연습 */}
         <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-            paddingTop: 14,
-            borderTop: '1px solid #e2e8f0',
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            borderRadius: 14,
+            padding: '12px 14px',
+            marginBottom: 20,
+            fontSize: 13,
+            color: '#1e40af',
+            fontWeight: 700,
+            lineHeight: 1.5,
           }}
         >
-          <button
-            className="btn btn-primary"
-            style={{ fontSize: 17, padding: '14px 28px' }}
-            onClick={enterLobby}
-          >
-            <Radio size={19} /> 합주 대기실로 돌아가기
-          </button>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <select
-              value={soloTrackMode}
-              onChange={(e) => setSoloTrackMode(e.target.value as TextbookTrackMode)}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '1px solid #cbd5e1',
-                fontWeight: 700,
-                fontSize: 13,
-              }}
-            >
-              {TRACK_MODE_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  🎵 {opt.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={soloSection}
-              onChange={(e) => setSoloSection(e.target.value as SectionMode)}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '1px solid #cbd5e1',
-                fontWeight: 700,
-                fontSize: 13,
-              }}
-            >
-              {SECTION_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={soloBpm}
-              onChange={(e) => setSoloBpm(Number(e.target.value))}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '1px solid #cbd5e1',
-                fontWeight: 700,
-                fontSize: 13,
-              }}
-            >
-              <option value={82}>느리게 연습 (82 BPM)</option>
-              <option value={94}>보통 연습 (94 BPM)</option>
-              <option value={110}>교과서 원곡 빠르기 (110 BPM)</option>
-            </select>
-            <button className="btn btn-accent" onClick={startSoloPractice}>
-              <Play size={17} /> 혼자 연습하기 (교과서 음원)
-            </button>
-          </div>
+          🎲 입장하면 6개 악기 중 하나가 <strong>랜덤으로 자동 배정</strong>된 상태로 합주 대기실에 들어갑니다!
         </div>
+
+        <button
+          className="btn btn-primary"
+          style={{ width: '100%', fontSize: 18, padding: '15px 24px', justifyContent: 'center' }}
+          onClick={enterLobby}
+        >
+          <Radio size={20} /> 합주 대기실 입장하기
+        </button>
       </div>
     </div>
   );
