@@ -895,8 +895,29 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                     marginBottom: 8,
                   }}
                 >
-                  <span style={{ fontWeight: 800, fontSize: 15 }}>
-                    {inst.emoji} {inst.name}
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      fontSize: 15,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <img
+                      src={inst.image}
+                      alt={inst.name}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        objectFit: 'contain',
+                        background: '#fff',
+                        borderRadius: 8,
+                        border: '1px solid #e2e8f0',
+                        padding: 2,
+                      }}
+                    />
+                    {inst.name}
                   </span>
                   <span
                     style={{

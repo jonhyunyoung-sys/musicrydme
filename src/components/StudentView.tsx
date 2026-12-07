@@ -596,8 +596,33 @@ export const StudentView: React.FC<StudentViewProps> = ({
                   {isRandomAssigned ? '🎲 랜덤 악기 배정됨' : '직접 선택한 악기'}
                 </span>
               </div>
-              <h2 className="font-display" style={{ margin: '6px 0 0', fontSize: 28 }}>
-                {meta.emoji} {displayName} · <span style={{ color: meta.color }}>{meta.name}</span> 준비 완료!
+              <h2
+                className="font-display"
+                style={{
+                  margin: '8px 0 0',
+                  fontSize: 27,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <img
+                  src={meta.image}
+                  alt={meta.name}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    objectFit: 'contain',
+                    background: '#f8fafc',
+                    borderRadius: 12,
+                    border: `2px solid ${meta.color}`,
+                    padding: 4,
+                  }}
+                />
+                <span>
+                  {displayName} · <span style={{ color: meta.color }}>{meta.name}</span> 준비 완료!
+                </span>
               </h2>
             </div>
             <button className="btn btn-ghost" onClick={() => setScreen('entry')}>
@@ -713,10 +738,34 @@ export const StudentView: React.FC<StudentViewProps> = ({
                       transition: 'all 0.12s ease',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
-                      <span style={{ color: '#0f172a' }}>
-                        {item.emoji} {item.shortName}
-                        {selected ? ' ✓' : ''}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontWeight: 800,
+                      }}
+                    >
+                      <span style={{ color: '#0f172a', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <img
+                          src={item.image}
+                          alt={item.shortName}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            objectFit: 'contain',
+                            background: '#fff',
+                            borderRadius: 9,
+                            border: '1px solid #e2e8f0',
+                            padding: 3,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span>
+                          {item.shortName}
+                          {selected ? ' ✓' : ''}
+                        </span>
                       </span>
                       <span style={{ color: item.color }}>{countsByInst[item.id] || 0}명</span>
                     </div>
@@ -791,7 +840,19 @@ export const StudentView: React.FC<StudentViewProps> = ({
                       marginBottom: 6,
                     }}
                   >
-                    <span style={{ fontSize: 28 }}>{item.emoji}</span>
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      style={{
+                        width: 48,
+                        height: 48,
+                        objectFit: 'contain',
+                        background: '#f8fafc',
+                        borderRadius: 12,
+                        border: '1px solid #e2e8f0',
+                        padding: 4,
+                      }}
+                    />
                     <span
                       style={{
                         fontSize: 11,

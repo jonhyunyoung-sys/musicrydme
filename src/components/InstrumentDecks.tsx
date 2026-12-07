@@ -247,148 +247,200 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
 }) => {
   const targetLanes = upcomingNote ? upcomingNote.hitLanes : [];
 
-  // 1. 아코디언: 실제 피아노/아코디언 건반 (흰건반 도~라 + 검은건반 파#)
+  // 1. 아코디언: 실제 아코디언 이미지(주름통 호흡 애니메이션) + 빨간 래커/크롬 그릴 + 실제 피아노 건반
   if (instrument === 'accordion') {
     const isFSharpTarget = upcomingNote?.pitches.includes('F#4') ?? false;
+    const anyPressed = pressedLanes.some(Boolean);
     return (
       <div
         style={{
           width: '100%',
-          maxWidth: 720,
+          maxWidth: 780,
           margin: '0 auto',
           padding: '6px 10px 12px',
         }}
       >
         <div
           style={{
-            position: 'relative',
-            background: '#1e1b18',
-            borderTop: '5px solid #dc2626', // 아코디언/피아노 빨간 펠트 띠
-            borderRadius: '10px 10px 16px 16px',
-            padding: '4px 6px 8px',
-            boxShadow: '0 10px 28px rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'stretch',
+            gap: 10,
+            background: 'linear-gradient(180deg, #7f1d1d 0%, #450a0a 55%, #1c1917 100%)',
+            border: '2px solid #b91c1c',
+            borderRadius: 18,
+            padding: '8px 10px 10px',
+            boxShadow: '0 12px 30px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.2)',
           }}
         >
-          {/* 흰건반 6개 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 4 }}>
-            {ACCORDION_WHITE.map((k) => {
-              const pressed = pressedLanes[k.lane];
-              const isHint = targetLanes.includes(k.lane) && !(k.lane === 3 && isFSharpTarget);
-              return (
-                <button
-                  key={k.lane}
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    onHitLane(k.lane);
-                  }}
-                  style={{
-                    height: 112,
-                    borderRadius: '0 0 12px 12px',
-                    border: isHint ? '2.5px solid #f59e0b' : '1px solid #cbd5e1',
-                    background: pressed
-                      ? 'linear-gradient(180deg, #bae6fd 0%, #7dd3fc 100%)'
-                      : isHint
-                      ? 'linear-gradient(180deg, #fef9c3 0%, #fde68a 100%)'
-                      : 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 85%, #e2e8f0 100%)',
-                    boxShadow: pressed
-                      ? 'inset 0 4px 10px rgba(0,0,0,0.28)'
-                      : '0 5px 0 #94a3b8',
-                    transform: pressed ? 'translateY(3px)' : 'none',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'flex-end',
-                    paddingBottom: 10,
-                    color: '#0f172a',
-                    transition: 'transform 0.05s ease, background 0.08s ease',
-                    touchAction: 'none',
-                  }}
-                >
-                  <span style={{ fontSize: 18, fontWeight: 900 }}>{k.label}</span>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 800,
-                      color: '#64748b',
-                      marginTop: 2,
-                      background: 'rgba(15,23,42,0.08)',
-                      padding: '1px 6px',
-                      borderRadius: 4,
-                    }}
-                  >
-                    {k.key}
-                  </span>
-                </button>
-              );
-            })}
+          {/* 좌측: 실제 아코디언 이미지 & 숨 쉬는 주름통 효과 */}
+          <div
+            style={{
+              width: 'clamp(78px, 16vw, 136px)',
+              flexShrink: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'radial-gradient(circle, rgba(255,255,255,0.12) 0%, rgba(0,0,0,0.35) 100%)',
+              borderRadius: 12,
+              padding: 6,
+              border: '1px solid rgba(255,255,255,0.14)',
+              overflow: 'hidden',
+            }}
+          >
+            <img
+              src="./assets/accordion.png"
+              alt="실제 아코디언"
+              draggable={false}
+              style={{
+                width: '100%',
+                height: 92,
+                objectFit: 'contain',
+                transform: anyPressed ? 'scaleX(1.09) scaleY(0.97)' : 'scaleX(1)',
+                filter: anyPressed
+                  ? 'drop-shadow(0 0 12px rgba(253, 224, 71, 0.55))'
+                  : 'drop-shadow(0 4px 8px rgba(0,0,0,0.6))',
+                transition: 'transform 0.08s ease, filter 0.08s ease',
+              }}
+            />
+            <div style={{ fontSize: 10, fontWeight: 800, color: '#fecaca', marginTop: 2 }}>
+              {anyPressed ? '🌬️ 주름통 울림!' : '아코디언 건반'}
+            </div>
           </div>
 
-          {/* 검은건반 장식 + 실제 연주 가능한 파#(F#4) 검은건반 */}
-          {[
-            { leftPct: 16.6, playable: false, label: '도#' },
-            { leftPct: 33.3, playable: false, label: '레#' },
-            { leftPct: 66.6, playable: true, label: '파#', lane: 3, key: 'T' },
-            { leftPct: 83.3, playable: false, label: '솔#' },
-          ].map((bk, idx) => (
-            <button
-              key={idx}
-              type="button"
-              disabled={!bk.playable}
-              onPointerDown={(e) => {
-                if (!bk.playable || bk.lane === undefined) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onHitLane(bk.lane);
-              }}
-              style={{
-                position: 'absolute',
-                top: 4,
-                left: `calc(${bk.leftPct}% - 22px)`,
-                width: 44,
-                height: 64,
-                borderRadius: '0 0 8px 8px',
-                border:
-                  bk.playable && isFSharpTarget
-                    ? '2.5px solid #fde047'
-                    : '1px solid #020617',
-                background:
-                  bk.playable && pressedLanes[3]
-                    ? 'linear-gradient(180deg, #10b981, #047857)'
-                    : bk.playable && isFSharpTarget
-                    ? 'linear-gradient(180deg, #059669, #065f46)'
-                    : 'linear-gradient(180deg, #334155 0%, #0f172a 85%)',
-                boxShadow: '0 4px 8px rgba(0,0,0,0.65)',
-                color: bk.playable ? '#fde047' : '#475569',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                paddingBottom: 6,
-                fontSize: 11,
-                fontWeight: 800,
-                cursor: bk.playable ? 'pointer' : 'default',
-                pointerEvents: bk.playable ? 'auto' : 'none',
-                touchAction: 'none',
-              }}
-            >
-              <span>{bk.label}</span>
-              {bk.playable && <span style={{ fontSize: 9, opacity: 0.85 }}>{bk.key}</span>}
-            </button>
-          ))}
+          {/* 우측: 크롬 그릴 상단 바 + 실제 흰건반(도~라) / 검은건반(파#) */}
+          <div
+            style={{
+              position: 'relative',
+              flex: 1,
+              background: '#171412',
+              borderTop: '5px solid #dc2626',
+              borderRadius: '10px 10px 14px 14px',
+              padding: '4px 6px 8px',
+              boxShadow: 'inset 0 3px 10px rgba(0,0,0,0.65)',
+            }}
+          >
+            {/* 흰건반 6개 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 4 }}>
+              {ACCORDION_WHITE.map((k) => {
+                const pressed = pressedLanes[k.lane];
+                const isHint = targetLanes.includes(k.lane) && !(k.lane === 3 && isFSharpTarget);
+                return (
+                  <button
+                    key={k.lane}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      onHitLane(k.lane);
+                    }}
+                    style={{
+                      height: 112,
+                      borderRadius: '0 0 11px 11px',
+                      border: isHint ? '2.5px solid #f59e0b' : '1px solid #cbd5e1',
+                      background: pressed
+                        ? 'linear-gradient(180deg, #bae6fd 0%, #38bdf8 100%)'
+                        : isHint
+                        ? 'linear-gradient(180deg, #fef9c3 0%, #fde047 100%)'
+                        : 'linear-gradient(180deg, #ffffff 0%, #f8fafc 75%, #e2e8f0 100%)',
+                      boxShadow: pressed
+                        ? 'inset 0 5px 12px rgba(0,0,0,0.32)'
+                        : '0 5px 0 #94a3b8, inset 0 -2px 4px rgba(0,0,0,0.08)',
+                      transform: pressed ? 'translateY(3px)' : 'none',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'flex-end',
+                      paddingBottom: 10,
+                      color: '#0f172a',
+                      transition: 'transform 0.05s ease, background 0.08s ease',
+                      touchAction: 'none',
+                    }}
+                  >
+                    <span style={{ fontSize: 18, fontWeight: 900 }}>{k.label}</span>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        color: '#475569',
+                        marginTop: 2,
+                        background: 'rgba(15,23,42,0.08)',
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                      }}
+                    >
+                      {k.key}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 검은건반 + 실제 연주 가능한 파#(F#4) */}
+            {[
+              { leftPct: 16.6, playable: false, label: '도#' },
+              { leftPct: 33.3, playable: false, label: '레#' },
+              { leftPct: 66.6, playable: true, label: '파#', lane: 3, key: 'T' },
+              { leftPct: 83.3, playable: false, label: '솔#' },
+            ].map((bk, idx) => (
+              <button
+                key={idx}
+                type="button"
+                disabled={!bk.playable}
+                onPointerDown={(e) => {
+                  if (!bk.playable || bk.lane === undefined) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onHitLane(bk.lane);
+                }}
+                style={{
+                  position: 'absolute',
+                  top: 4,
+                  left: `calc(${bk.leftPct}% - 20px)`,
+                  width: 40,
+                  height: 64,
+                  borderRadius: '0 0 8px 8px',
+                  border:
+                    bk.playable && isFSharpTarget
+                      ? '2.5px solid #fde047'
+                      : '1px solid #020617',
+                  background:
+                    bk.playable && pressedLanes[3]
+                      ? 'linear-gradient(180deg, #10b981, #047857)'
+                      : bk.playable && isFSharpTarget
+                      ? 'linear-gradient(180deg, #059669, #065f46)'
+                      : 'linear-gradient(180deg, #334155 0%, #0f172a 85%)',
+                  boxShadow: '0 4px 8px rgba(0,0,0,0.65)',
+                  color: bk.playable ? '#fde047' : '#475569',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  paddingBottom: 6,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: bk.playable ? 'pointer' : 'default',
+                  pointerEvents: bk.playable ? 'auto' : 'none',
+                  touchAction: 'none',
+                }}
+              >
+                <span>{bk.label}</span>
+                {bk.playable && <span style={{ fontSize: 9, opacity: 0.85 }}>{bk.key}</span>}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     );
   }
 
-  // 2. 실로폰: 실제 무지개 글로켄슈필/실로폰 음판 + 나무 프레임 + 금속 고정핀
+  // 2. 실로폰: 실제 나무 공명상자 실로폰 이미지 + 7음판 + 타격 시 나무 실로폰 채(말렛) 애니메이션
   if (instrument === 'xylophone') {
     const isFSharpTarget = upcomingNote?.pitches.includes('F#4') ?? false;
     return (
       <div
         style={{
           width: '100%',
-          maxWidth: 720,
+          maxWidth: 780,
           margin: '0 auto',
           padding: '6px 10px 12px',
         }}
@@ -396,33 +448,52 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
         <div
           style={{
             position: 'relative',
-            background: 'linear-gradient(180deg, #78350f 0%, #451a03 100%)',
-            border: '2px solid #b45309',
-            borderRadius: 16,
-            padding: '10px 8px 10px',
-            boxShadow: '0 10px 28px rgba(0,0,0,0.55)',
+            background:
+              'linear-gradient(180deg, #b47b44 0%, #8a5628 52%, #5c3718 100%)',
+            border: '3px solid #d4a373',
+            borderRadius: 18,
+            padding: '10px 12px 12px',
+            boxShadow: '0 12px 28px rgba(0,0,0,0.6), inset 0 2px 6px rgba(255,255,255,0.22)',
+            overflow: 'hidden',
           }}
         >
-          {/* 실로폰 레일 바 */}
+          {/* 실제 실로폰 질감 배경 레이어 */}
+          <img
+            src="./assets/xylophone.png"
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              opacity: 0.16,
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* 검은색 펠트 완충 레일 2줄 */}
           <div
             style={{
               position: 'absolute',
-              left: 14,
-              right: 14,
-              top: '32%',
-              height: 6,
-              background: '#1c1917',
+              left: 16,
+              right: 16,
+              top: '28%',
+              height: 8,
+              background: '#171412',
               borderRadius: 99,
             }}
           />
           <div
             style={{
               position: 'absolute',
-              left: 14,
-              right: 14,
+              left: 16,
+              right: 16,
               bottom: '22%',
-              height: 6,
-              background: '#1c1917',
+              height: 8,
+              background: '#171412',
               borderRadius: 99,
             }}
           />
@@ -432,9 +503,9 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
               position: 'relative',
               display: 'grid',
               gridTemplateColumns: 'repeat(7, 1fr)',
-              gap: 6,
+              gap: 7,
               alignItems: 'center',
-              height: 114,
+              height: 122,
             }}
           >
             {XYLO_BARS.map((bar) => {
@@ -449,22 +520,23 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
                     onHitLane(bar.lane);
                   }}
                   style={{
+                    position: 'relative',
                     height: `${bar.heightPct}%`,
-                    borderRadius: 10,
+                    borderRadius: 9,
                     border: isHint
                       ? '2.5px solid #fde047'
                       : '1.5px solid rgba(255,255,255,0.45)',
                     background: `linear-gradient(180deg, ${bar.color} 0%, ${bar.dark} 100%)`,
                     boxShadow: pressed
-                      ? '0 0 22px #fde047, inset 0 0 12px rgba(255,255,255,0.6)'
-                      : '0 5px 0 rgba(0,0,0,0.45)',
-                    transform: pressed ? 'scale(0.94)' : 'none',
-                    filter: pressed ? 'brightness(1.3)' : 'none',
+                      ? '0 0 26px #fde047, inset 0 0 14px rgba(255,255,255,0.65)'
+                      : '0 6px 0 rgba(0,0,0,0.45), inset 0 2px 3px rgba(255,255,255,0.35)',
+                    transform: pressed ? 'scale(0.94) translateY(2px)' : 'none',
+                    filter: pressed ? 'brightness(1.25)' : 'none',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '6px 2px',
+                    padding: '7px 2px',
                     color: '#ffffff',
                     transition: 'transform 0.05s ease, filter 0.06s ease',
                     touchAction: 'none',
@@ -473,22 +545,28 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
                   {/* 상단 은색 고정핀 */}
                   <span
                     style={{
-                      width: 8,
-                      height: 8,
+                      width: 9,
+                      height: 9,
                       borderRadius: 999,
                       background: 'radial-gradient(circle at 35% 35%, #fff, #94a3b8)',
                       border: '1px solid #334155',
                     }}
                   />
                   <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: 16, fontWeight: 900, textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+                    <div
+                      style={{
+                        fontSize: 17,
+                        fontWeight: 900,
+                        textShadow: '0 1px 3px rgba(0,0,0,0.55)',
+                      }}
+                    >
                       {bar.lane === 1 && isFSharpTarget ? '파#' : bar.label}
                     </div>
                     <div
                       style={{
                         fontSize: 10,
                         fontWeight: 800,
-                        background: 'rgba(0,0,0,0.28)',
+                        background: 'rgba(0,0,0,0.32)',
                         borderRadius: 4,
                         padding: '0 5px',
                         marginTop: 2,
@@ -500,13 +578,41 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
                   {/* 하단 은색 고정핀 */}
                   <span
                     style={{
-                      width: 8,
-                      height: 8,
+                      width: 9,
+                      height: 9,
                       borderRadius: 999,
                       background: 'radial-gradient(circle at 35% 35%, #fff, #94a3b8)',
                       border: '1px solid #334155',
                     }}
                   />
+
+                  {/* 타격 순간 실로폰 채(말렛) 타격 효과 */}
+                  {pressed && (
+                    <svg
+                      viewBox="0 0 40 60"
+                      style={{
+                        position: 'absolute',
+                        bottom: -6,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        width: 34,
+                        height: 52,
+                        pointerEvents: 'none',
+                        filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.65))',
+                      }}
+                    >
+                      <line
+                        x1="20"
+                        y1="20"
+                        x2="28"
+                        y2="58"
+                        stroke="#f5deb3"
+                        strokeWidth="4.5"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="20" cy="18" r="9.5" fill="#fef3c7" stroke="#92400e" strokeWidth="2" />
+                    </svg>
+                  )}
                 </button>
               );
             })}
@@ -516,125 +622,188 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
     );
   }
 
-  // 3. 작은북: 실제 스네어 드럼 헤드 이미지 + 좌/우 드럼스틱 타격
+  // 3. 작은북: 실제 1개의 큰 스네어 드럼 헤드 이미지 + 좌/우 드럼스틱(북채) 타격 애니메이션
   if (instrument === 'snare_drum') {
+    const leftPressed = pressedLanes[0];
+    const rightPressed = pressedLanes[1];
+    const leftHint = targetLanes.includes(0);
+    const rightHint = targetLanes.includes(1);
+
     return (
       <div
         style={{
           width: '100%',
-          maxWidth: 640,
+          maxWidth: 680,
           margin: '0 auto',
-          padding: '4px 12px 12px',
+          padding: '2px 12px 10px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 14,
         }}
       >
-        {[
-          { lane: 0, title: '왼손 스틱', key: 'F / 왼쪽 터치', align: 'left' },
-          { lane: 1, title: '오른손 스틱', key: 'J / 오른쪽 터치', align: 'right' },
-        ].map((side) => {
-          const pressed = pressedLanes[side.lane];
-          const isHint = targetLanes.includes(side.lane);
-          return (
-            <button
-              key={side.lane}
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                onHitLane(side.lane);
-              }}
-              style={{
-                position: 'relative',
-                flex: 1,
-                maxWidth: 230,
-                height: 132,
-                borderRadius: 22,
-                border: isHint
-                  ? '3px solid #fde047'
-                  : '2px solid rgba(167, 139, 250, 0.45)',
-                background: 'rgba(15, 23, 42, 0.92)',
-                overflow: 'hidden',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transform: pressed ? 'scale(0.95)' : 'none',
-                boxShadow: pressed
-                  ? '0 0 28px rgba(168, 85, 247, 0.8)'
-                  : '0 8px 22px rgba(0,0,0,0.45)',
-                transition: 'transform 0.05s ease, box-shadow 0.08s ease',
-                touchAction: 'none',
-              }}
-            >
-              <img
-                src="./assets/snare_drum.png"
-                alt="작은북"
-                draggable={false}
-                style={{
-                  position: 'absolute',
-                  width: 124,
-                  height: 124,
-                  objectFit: 'contain',
-                  opacity: pressed ? 1 : 0.9,
-                  transform: pressed ? 'scale(1.06)' : 'scale(1)',
-                  transition: 'transform 0.06s ease',
-                  pointerEvents: 'none',
+        <div
+          style={{
+            position: 'relative',
+            width: 'clamp(220px, 52vw, 310px)',
+            height: 176,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {/* 실제 스네어 드럼 1대 (중앙 크게 배치) */}
+          <img
+            src="./assets/snare_drum.png"
+            alt="실제 작은북"
+            draggable={false}
+            style={{
+              width: 172,
+              height: 172,
+              objectFit: 'contain',
+              transform: leftPressed || rightPressed ? 'scale(0.96)' : 'scale(1)',
+              filter:
+                leftPressed || rightPressed
+                  ? 'drop-shadow(0 0 22px rgba(168, 85, 247, 0.8))'
+                  : 'drop-shadow(0 10px 24px rgba(0,0,0,0.65))',
+              transition: 'transform 0.05s ease, filter 0.08s ease',
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* 왼손 / 오른손 북면 터치 영역 (실제 드럼 좌/우 반원) */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+            }}
+          >
+            {[
+              { lane: 0, title: '왼손', key: 'F', pressed: leftPressed, hint: leftHint },
+              { lane: 1, title: '오른손', key: 'J', pressed: rightPressed, hint: rightHint },
+            ].map((side) => (
+              <button
+                key={side.lane}
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onHitLane(side.lane);
                 }}
-              />
-              {/* 타격 충격파 링 */}
-              {pressed && (
+                style={{
+                  position: 'relative',
+                  background: side.pressed
+                    ? 'radial-gradient(circle, rgba(253,224,71,0.42) 0%, rgba(168,85,247,0.12) 60%, transparent 100%)'
+                    : side.hint
+                    ? 'radial-gradient(circle, rgba(253,224,71,0.18) 0%, transparent 72%)'
+                    : 'transparent',
+                  border: side.hint
+                    ? '2px dashed rgba(253, 224, 71, 0.7)'
+                    : '2px solid transparent',
+                  borderRadius: side.lane === 0 ? '90px 10px 10px 90px' : '10px 90px 90px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  paddingBottom: 10,
+                  touchAction: 'none',
+                }}
+              >
+                {side.pressed && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '45%',
+                      left: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: 66,
+                      height: 66,
+                      borderRadius: 999,
+                      border: '4px solid #fde047',
+                      boxShadow: '0 0 18px #fde047',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                )}
                 <span
                   style={{
-                    position: 'absolute',
-                    width: 84,
-                    height: 84,
+                    background: 'rgba(15, 23, 42, 0.85)',
+                    color: '#fff',
+                    padding: '3px 10px',
                     borderRadius: 999,
-                    border: '4px solid #fde047',
-                    boxShadow: '0 0 18px #fde047',
-                    pointerEvents: 'none',
+                    fontSize: 12,
+                    fontWeight: 900,
+                    border: '1px solid rgba(255,255,255,0.22)',
                   }}
-                />
-              )}
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 2,
-                  background: 'rgba(15, 23, 42, 0.78)',
-                  color: '#fff',
-                  padding: '4px 12px',
-                  borderRadius: 999,
-                  fontWeight: 900,
-                  fontSize: 15,
-                  border: '1px solid rgba(255,255,255,0.2)',
-                }}
-              >
-                🥁 {side.title}
-              </div>
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 2,
-                  marginTop: 4,
-                  fontSize: 11,
-                  fontWeight: 800,
-                  color: '#fde047',
-                  background: 'rgba(0,0,0,0.65)',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                {side.key}
-              </div>
-            </button>
-          );
-        })}
+                >
+                  {side.title} ({side.key})
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* 왼손 나무 드럼스틱 */}
+          <svg
+            viewBox="0 0 120 90"
+            style={{
+              position: 'absolute',
+              left: -14,
+              bottom: 12,
+              width: 118,
+              height: 88,
+              pointerEvents: 'none',
+              transformOrigin: '10% 90%',
+              transform: leftPressed ? 'rotate(16deg) scale(1.03)' : 'rotate(-14deg)',
+              transition: 'transform 0.05s ease-out',
+              filter: 'drop-shadow(0 4px 6px rgba(0,0,0,0.65))',
+            }}
+          >
+            <line
+              x1="8"
+              y1="82"
+              x2="96"
+              y2="34"
+              stroke="#e6c38c"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            <ellipse cx="99" cy="32" rx="7" ry="5" transform="rotate(-28 99 32)" fill="#fef3c7" stroke="#92400e" strokeWidth="1.5" />
+          </svg>
+
+          {/* 오른손 나무 드럼스틱 */}
+          <svg
+            viewBox="0 0 120 90"
+            style={{
+              position: 'absolute',
+              right: -14,
+              bottom: 12,
+              width: 118,
+              height: 88,
+              pointerEvents: 'none',
+              transformOrigin: '90% 90%',
+              transform: rightPressed ? 'rotate(-16deg) scale(1.03)' : 'rotate(14deg)',
+              transition: 'transform 0.05s ease-out',
+              filter: 'drop-shadow(0 4px 6px rgba(0,0,0,0.65))',
+            }}
+          >
+            <line
+              x1="112"
+              y1="82"
+              x2="24"
+              y2="34"
+              stroke="#e6c38c"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            <ellipse cx="21" cy="32" rx="7" ry="5" transform="rotate(28 21 32)" fill="#fef3c7" stroke="#92400e" strokeWidth="1.5" />
+          </svg>
+        </div>
       </div>
     );
   }
 
-  // 4. 큰북: 실제 콘서트 큰북 이미지 + 대형 중앙 터치 북면
+  // 4. 큰북: 실제 대형 콘서트 큰북 이미지 + 큰북 펠트 채 타격 애니메이션
   if (instrument === 'bass_drum') {
     const pressed = pressedLanes[0];
     const isHint = targetLanes.includes(0);
@@ -644,7 +813,7 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
           width: '100%',
           maxWidth: 640,
           margin: '0 auto',
-          padding: '4px 12px 12px',
+          padding: '2px 12px 10px',
           display: 'flex',
           justifyContent: 'center',
         }}
@@ -657,137 +826,99 @@ export const InstrumentPadDeck: React.FC<InstrumentPadDeckProps> = ({
           }}
           style={{
             position: 'relative',
-            width: '100%',
-            maxWidth: 340,
-            height: 140,
-            borderRadius: 24,
-            border: isHint
-              ? '3px solid #fde047'
-              : '2px solid rgba(236, 72, 153, 0.5)',
-            background: 'radial-gradient(circle, #1e1b2e 0%, #0b1120 100%)',
+            width: 'clamp(220px, 50vw, 310px)',
+            height: 176,
+            borderRadius: 999,
+            border: 'none',
+            background: 'transparent',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 16,
-            overflow: 'hidden',
-            transform: pressed ? 'scale(0.95)' : 'none',
-            boxShadow: pressed
-              ? '0 0 36px rgba(236, 72, 153, 0.85)'
-              : '0 8px 24px rgba(0,0,0,0.5)',
-            transition: 'transform 0.06s ease, box-shadow 0.08s ease',
             touchAction: 'none',
           }}
         >
           <img
             src="./assets/bass_drum.png"
-            alt="큰북"
+            alt="실제 콘서트 큰북"
             draggable={false}
             style={{
-              width: 126,
-              height: 126,
+              width: 172,
+              height: 172,
               objectFit: 'contain',
-              transform: pressed ? 'scale(1.09)' : 'scale(1)',
-              transition: 'transform 0.06s ease',
+              transform: pressed ? 'scale(0.93)' : isHint ? 'scale(1.03)' : 'scale(1)',
+              filter: pressed
+                ? 'drop-shadow(0 0 30px rgba(236, 72, 153, 0.95))'
+                : isHint
+                ? 'drop-shadow(0 0 18px rgba(253, 224, 71, 0.65))'
+                : 'drop-shadow(0 10px 24px rgba(0,0,0,0.7))',
+              transition: 'transform 0.06s ease, filter 0.08s ease',
               pointerEvents: 'none',
             }}
           />
+
+          {/* 타격 충격파 */}
           {pressed && (
             <span
               style={{
                 position: 'absolute',
-                width: 118,
-                height: 118,
+                width: 132,
+                height: 132,
                 borderRadius: 999,
                 border: '5px solid #fde047',
-                boxShadow: '0 0 24px #f43f5e',
+                boxShadow: '0 0 28px #f43f5e',
                 pointerEvents: 'none',
               }}
             />
           )}
-          <div style={{ textAlign: 'left', color: '#fff', zIndex: 2 }}>
-            <div className="font-display" style={{ fontSize: 26, color: '#fde047' }}>
-              둥! 큰북 치기
-            </div>
-            <div style={{ fontSize: 12, color: '#e2e8f0', fontWeight: 700, marginTop: 2 }}>
-              북면 터치 또는 Space / F / J
-            </div>
-          </div>
+
+          {/* 큰북 펠트 채(말렛) 애니메이션 */}
+          <svg
+            viewBox="0 0 140 100"
+            style={{
+              position: 'absolute',
+              right: -6,
+              bottom: 6,
+              width: 138,
+              height: 98,
+              pointerEvents: 'none',
+              transformOrigin: '92% 88%',
+              transform: pressed ? 'rotate(-18deg) scale(1.05)' : 'rotate(14deg)',
+              transition: 'transform 0.06s ease-out',
+              filter: 'drop-shadow(0 5px 8px rgba(0,0,0,0.7))',
+            }}
+          >
+            <line
+              x1="128"
+              y1="90"
+              x2="42"
+              y2="38"
+              stroke="#b45309"
+              strokeWidth="9"
+              strokeLinecap="round"
+            />
+            <circle cx="38" cy="36" r="18" fill="#fffbeb" stroke="#cbd5e1" strokeWidth="2.5" />
+          </svg>
+
+          <span
+            style={{
+              position: 'absolute',
+              bottom: 4,
+              background: 'rgba(15, 23, 42, 0.88)',
+              color: '#fde047',
+              padding: '4px 14px',
+              borderRadius: 999,
+              fontSize: 13,
+              fontWeight: 900,
+              border: '1.5px solid rgba(253, 224, 71, 0.45)',
+            }}
+          >
+            둥! 북면 터치 / Space
+          </span>
         </button>
       </div>
     );
   }
 
-  // 5. 리코더 고음 / 저음: 지공 링 모양의 4개 음역 터치 패드
-  const recorderPads = [
-    { lane: 0, label: '낮은 도~미', sub: '지공 5~7개 막기', key: 'D', color: '#ef4444' },
-    { lane: 1, label: '파 · 파# · 솔', sub: '지공 3~5개 막기', key: 'F', color: '#f59e0b' },
-    { lane: 2, label: '라 · 시', sub: '지공 1~2개 막기', key: 'J', color: '#10b981' },
-    { lane: 3, label: '높은 도~미', sub: '높은 음 / 서밍', key: 'K', color: '#3b82f6' },
-  ];
-
-  return (
-    <div
-      style={{
-        width: '100%',
-        maxWidth: 720,
-        margin: '0 auto',
-        padding: '6px 10px 12px',
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-        gap: 8,
-      }}
-    >
-      {recorderPads.map((p) => {
-        const pressed = pressedLanes[p.lane];
-        const isHint = targetLanes.includes(p.lane);
-        return (
-          <button
-            key={p.lane}
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              onHitLane(p.lane);
-            }}
-            style={{
-              height: 92,
-              borderRadius: 16,
-              border: isHint ? '2.5px solid #fde047' : '2px solid rgba(245, 230, 204, 0.35)',
-              background: pressed
-                ? `linear-gradient(180deg, ${p.color}, #0f172a)`
-                : 'linear-gradient(180deg, #422006 0%, #1c1917 100%)',
-              boxShadow: pressed
-                ? `0 0 22px ${p.color}`
-                : '0 5px 14px rgba(0,0,0,0.45)',
-              transform: pressed ? 'scale(0.95)' : 'none',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 3,
-              color: '#fff',
-              transition: 'transform 0.05s ease, box-shadow 0.08s ease',
-              touchAction: 'none',
-            }}
-          >
-            {/* 리코더 지공 원형 아이콘 */}
-            <span
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: 999,
-                background: pressed ? '#fde047' : p.color,
-                border: '3px solid #f5e6cc',
-                display: 'inline-block',
-                boxShadow: 'inset 0 2px 5px rgba(0,0,0,0.55)',
-              }}
-            />
-            <span style={{ fontSize: 13, fontWeight: 900 }}>{p.label}</span>
-            <span style={{ fontSize: 10, color: '#cbd5e1', fontWeight: 700 }}>
-              키 {p.key} · {p.sub}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  // 리코더는 RecorderFingeringStage가 좌5/우4 전용 UI를 담당
+  return null;
 };

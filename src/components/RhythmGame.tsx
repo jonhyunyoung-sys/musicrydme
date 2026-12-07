@@ -19,7 +19,20 @@ import {
   TRACK_MODE_OPTIONS,
 } from '../audio/textbookAudio';
 import { WeakMeasureStat } from '../services/gasClient';
-import { InstrumentPadDeck, RecorderFingeringPanel } from './InstrumentDecks';
+import { InstrumentPadDeck, RECORDER_FINGERING } from './InstrumentDecks';
+import {
+  drawRecorderCenterOutCanvas,
+  getRequiredRecorderSlots,
+  isExactRecorderFingeringMatch,
+  RECORDER_KEY_TO_SLOT,
+  RECORDER_LEFT_PADS,
+  RECORDER_RIGHT_PADS,
+  RecorderCenterOverlay,
+  RecorderJudgeFx,
+  RecorderParticle,
+  RecorderSidePadColumn,
+  spawnRecorderSlotParticles,
+} from './RecorderFingeringStage';
 
 export interface GameFinishedStats {
   score: number;
@@ -112,9 +125,35 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     return () => window.clearTimeout(t);
   }, [forcedNotice]);
 
-  // 리코더 운지표 관련 상태
+  // 리코더 실제 운지 관련 상태
+  const isRecorder = instrument === 'recorder_high' || instrument === 'recorder_low';
   const [recorderSystem, setRecorderSystem] = useState<'german' | 'baroque'>('german');
   const [showFingeringChart, setShowFingeringChart] = useState(false);
+  const [recorderLockMode, setRecorderLockMode] = useState(false);
+  const [recorderHeldSlots, setRecorderHeldSlots] = useState<Set<number>>(() => new Set());
+  const recorderSystemRef = useRef<'german' | 'baroque'>(recorderSystem);
+  const recorderLockModeRef = useRef<boolean>(recorderLockMode);
+  const recorderHeldRef = useRef<Set<number>>(new Set());
+  const activePointersRef = useRef<Map<number, number>>(new Map());
+  const activeKeysRef = useRef<Set<number>>(new Set());
+  const lockedSlotsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    recorderSystemRef.current = recorderSystem;
+  }, [recorderSystem]);
+
+  useEffect(() => {
+    recorderLockModeRef.current = recorderLockMode;
+    if (!recorderLockMode) {
+      lockedSlotsRef.current.clear();
+      const next = new Set<number>([
+        ...activePointersRef.current.values(),
+        ...activeKeysRef.current.values(),
+      ]);
+      recorderHeldRef.current = next;
+      setRecorderHeldSlots(next);
+    }
+  }, [recorderLockMode]);
 
   const [hud, setHud] = useState({
     score: 0,
@@ -149,6 +188,9 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     judgeFx: [] as JudgeFx[],
     particles: [] as Particle[],
     laneFlash: Array(meta.laneCount).fill(0) as number[],
+    recorderSlotFlash: Array(9).fill(0) as number[],
+    recorderParticles: [] as RecorderParticle[],
+    recorderJudgeFx: [] as RecorderJudgeFx[],
     finished: false,
     easyMode,
     hitSoundOn,
@@ -178,6 +220,9 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     st.weakMeasures = {};
     st.judgeFx = [];
     st.particles = [];
+    st.recorderSlotFlash = Array(9).fill(0);
+    st.recorderParticles = [];
+    st.recorderJudgeFx = [];
     st.finished = false;
 
     const url = getTextbookAudioUrl(trackMode, instrument);
@@ -363,8 +408,205 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     [instrument, meta.laneCount, msPerBeat, myNotes, needsAudioTap, secPerBeat]
   );
 
-  // 키보드 매핑 (악기별 실제 건반/음판/드럼 키)
+  // 리코더 실제 운지(좌측 5개 + 우측 4개) 판정 엔진
+  const evaluateRecorderFingering = useCallback(
+    (fromFingerChange: boolean, pressedNewHole: boolean) => {
+      if (!isRecorder) return;
+      const st = stateRef.current;
+      if (st.finished) return;
+      const nowBeat = st.currentBeat;
+      const held = recorderHeldRef.current;
+      const PERFECT_REC = 125;
+      const GOOD_REC = 230;
+
+      for (const note of myNotes) {
+        if (st.noteStatus.get(note.id) !== 'pending') continue;
+        const diffMs = (nowBeat - note.absBeat) * msPerBeat;
+        const absDiff = Math.abs(diffMs);
+
+        if (diffMs < -GOOD_REC) break; // 이후 노트들은 아직 멀음
+        if (absDiff > GOOD_REC) continue;
+
+        const requiredSlots = getRequiredRecorderSlots(
+          note.pitches[0] || 'G4',
+          recorderSystemRef.current
+        );
+
+        let matched = false;
+        let isPerfect = absDiff <= PERFECT_REC;
+
+        if (st.easyMode) {
+          if (fromFingerChange && pressedNewHole) {
+            matched = true;
+          }
+        } else {
+          const exact = isExactRecorderFingeringMatch(held, requiredSlots);
+          if (exact) {
+            if (fromFingerChange) {
+              matched = true;
+            } else if (nowBeat >= note.absBeat - 0.045 && nowBeat <= note.absBeat + 0.16) {
+              // 미리 손가락을 정확히 막고 기다리거나 같은 음 연타 시 정박 PERFECT 판정!
+              matched = true;
+              isPerfect = true;
+            }
+          }
+        }
+
+        if (matched) {
+          const verdict = isPerfect ? 'perfect' : 'good';
+          st.noteStatus.set(note.id, verdict);
+          st.offsetsMs.push(fromFingerChange ? diffMs : 0);
+          st.combo += 1;
+          if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+
+          const comboBonus = Math.min(40, Math.floor(st.combo / 5) * 10);
+          if (isPerfect) {
+            st.perfect += 1;
+            st.score += 100 + comboBonus;
+          } else {
+            st.good += 1;
+            st.score += 60 + Math.floor(comboBonus * 0.5);
+          }
+          recordMeasureStat(note.scoreMeasure, true);
+
+          for (const s of requiredSlots) {
+            st.recorderSlotFlash[s] = 1;
+          }
+          if (st.hitSoundOn) {
+            ensembleSynth.playNote(
+              instrument,
+              note.pitches,
+              Math.min(0.65, note.dur * secPerBeat),
+              0.58
+            );
+          }
+
+          const timingHint =
+            !fromFingerChange || Math.abs(diffMs) < 42
+              ? `${note.solfege} 운지 정확!`
+              : diffMs < 0
+              ? `${note.solfege} · 조금 빠름`
+              : `${note.solfege} · 조금 느림`;
+
+          st.recorderJudgeFx.push({
+            text: isPerfect ? 'PERFECT' : 'GOOD',
+            sub: timingHint,
+            color: isPerfect ? '#fde047' : '#38bdf8',
+            createdAt: performance.now(),
+          });
+          spawnRecorderSlotParticles(
+            canvasRef.current,
+            requiredSlots,
+            isPerfect ? '#fde047' : '#38bdf8',
+            st.recorderParticles
+          );
+          break;
+        }
+      }
+    },
+    [instrument, isRecorder, msPerBeat, myNotes, secPerBeat]
+  );
+
+  const syncRecorderHeld = useCallback(
+    (pressedNewHole: boolean) => {
+      const next = new Set<number>([
+        ...activePointersRef.current.values(),
+        ...activeKeysRef.current.values(),
+        ...lockedSlotsRef.current.values(),
+      ]);
+      recorderHeldRef.current = next;
+      setRecorderHeldSlots(next);
+      evaluateRecorderFingering(true, pressedNewHole);
+    },
+    [evaluateRecorderFingering]
+  );
+
+  const handleRecorderPointerDown = useCallback(
+    (slot: number, pointerId: number) => {
+      ensembleSynth.ensureContext();
+      if (needsAudioTap) {
+        handleManualUnlockAudio();
+      }
+      if (recorderLockModeRef.current) {
+        if (lockedSlotsRef.current.has(slot)) {
+          lockedSlotsRef.current.delete(slot);
+          syncRecorderHeld(false);
+        } else {
+          lockedSlotsRef.current.add(slot);
+          stateRef.current.recorderSlotFlash[slot] = 0.85;
+          syncRecorderHeld(true);
+        }
+        return;
+      }
+      activePointersRef.current.set(pointerId, slot);
+      stateRef.current.recorderSlotFlash[slot] = 0.85;
+      syncRecorderHeld(true);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [needsAudioTap, syncRecorderHeld]
+  );
+
+  const handleRecorderPointerUp = useCallback(
+    (_slot: number, pointerId: number) => {
+      if (recorderLockModeRef.current) return;
+      if (activePointersRef.current.delete(pointerId)) {
+        syncRecorderHeld(false);
+      }
+    },
+    [syncRecorderHeld]
+  );
+
+  // 키보드 매핑 (리코더 실제 9지공 홀드 / 기타 악기 실제 건반·음판·드럼 키)
   useEffect(() => {
+    if (isRecorder) {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.repeat) return;
+        const slot = RECORDER_KEY_TO_SLOT[e.code];
+        if (slot === undefined) return;
+        e.preventDefault();
+        ensembleSynth.ensureContext();
+        if (needsAudioTap) handleManualUnlockAudio();
+        if (recorderLockModeRef.current) {
+          if (lockedSlotsRef.current.has(slot)) {
+            lockedSlotsRef.current.delete(slot);
+            syncRecorderHeld(false);
+          } else {
+            lockedSlotsRef.current.add(slot);
+            stateRef.current.recorderSlotFlash[slot] = 0.85;
+            syncRecorderHeld(true);
+          }
+          return;
+        }
+        activeKeysRef.current.add(slot);
+        stateRef.current.recorderSlotFlash[slot] = 0.85;
+        syncRecorderHeld(true);
+      };
+
+      const onKeyUp = (e: KeyboardEvent) => {
+        if (recorderLockModeRef.current) return;
+        const slot = RECORDER_KEY_TO_SLOT[e.code];
+        if (slot === undefined) return;
+        if (activeKeysRef.current.delete(slot)) {
+          syncRecorderHeld(false);
+        }
+      };
+
+      const onBlur = () => {
+        activeKeysRef.current.clear();
+        activePointersRef.current.clear();
+        syncRecorderHeld(false);
+      };
+
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
+      return () => {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', onBlur);
+      };
+    }
+
     const keyMap: Record<string, number> =
       instrument === 'bass_drum'
         ? { Space: 0, KeyF: 0, KeyJ: 0, Enter: 0 }
@@ -372,9 +614,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         ? { KeyF: 0, KeyD: 0, ArrowLeft: 0, KeyJ: 1, KeyK: 1, ArrowRight: 1, Space: 0 }
         : instrument === 'accordion'
         ? { KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, KeyT: 3, KeyJ: 4, KeyK: 5, KeyG: 4, KeyH: 5, Space: 0 }
-        : instrument === 'xylophone'
-        ? { KeyA: 0, KeyS: 1, KeyW: 1, KeyD: 2, KeyF: 3, KeyJ: 4, KeyK: 5, KeyL: 6, Space: 0 }
-        : { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3, Space: 0 };
+        : { KeyA: 0, KeyS: 1, KeyW: 1, KeyD: 2, KeyF: 3, KeyJ: 4, KeyK: 5, KeyL: 6, Space: 0 };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -386,7 +626,8 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleLaneHit, instrument]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleLaneHit, instrument, isRecorder, needsAudioTap, syncRecorderHeld]);
 
   // 60fps 메인 게임 루프 (교과서 MP3 currentTime에 완벽 동기화!)
   useEffect(() => {
@@ -451,21 +692,36 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
       }
       st.currentBeat = nowBeat;
 
+      // 1-B. 리코더 실제 운지 홀드 상태 프레임 판정
+      if (isRecorder) {
+        evaluateRecorderFingering(false, false);
+      }
+
       // 2. 놓친 노트 MISS 처리
+      const missLimit = isRecorder ? 250 : MISS_AFTER_MS;
       for (const note of myNotes) {
         if (st.noteStatus.get(note.id) !== 'pending') continue;
         const lateMs = (nowBeat - note.absBeat) * msPerBeat;
-        if (lateMs > MISS_AFTER_MS) {
+        if (lateMs > missLimit) {
           st.noteStatus.set(note.id, 'miss');
           st.miss += 1;
           st.combo = 0;
           recordMeasureStat(note.scoreMeasure, false);
-          st.judgeFx.push({
-            text: 'MISS',
-            color: '#f87171',
-            lane: note.lane,
-            createdAt: perfNow,
-          });
+          if (isRecorder) {
+            st.recorderJudgeFx.push({
+              text: 'MISS',
+              sub: `${note.solfege} 운지 놓침`,
+              color: '#f87171',
+              createdAt: perfNow,
+            });
+          } else {
+            st.judgeFx.push({
+              text: 'MISS',
+              color: '#f87171',
+              lane: note.lane,
+              createdAt: perfNow,
+            });
+          }
         }
       }
 
@@ -482,7 +738,24 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           }
         }
         const ctx = canvas.getContext('2d');
-        if (ctx) {
+        if (ctx && isRecorder) {
+          drawRecorderCenterOutCanvas({
+            ctx,
+            W: canvas.width,
+            H: canvas.height,
+            nowBeat,
+            totalBeats: built.totalBeats,
+            visibleBeatsAhead: VISIBLE_BEATS_AHEAD,
+            myNotes,
+            noteStatus: st.noteStatus,
+            system: recorderSystemRef.current,
+            slotFlash: st.recorderSlotFlash,
+            heldSlots: recorderHeldRef.current,
+            particles: st.recorderParticles,
+            judgeFx: st.recorderJudgeFx,
+            perfNow,
+          });
+        } else if (ctx) {
           const W = canvas.width;
           const H = canvas.height;
           const hitY = H * 0.85;
@@ -731,8 +1004,10 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   }, [
     beatZeroSecInMp3,
     built,
+    evaluateRecorderFingering,
     instrument,
     isLiveEnsemble,
+    isRecorder,
     meta.kind,
     meta.laneCount,
     msPerBeat,
@@ -741,15 +1016,32 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     songZeroLocalMs,
   ]);
 
-  const isRecorder = instrument === 'recorder_high' || instrument === 'recorder_low';
   const activeRecorderPitch = hud.upcomingNote?.pitches[0] || 'G4';
+  const activeRecorderRequiredSlots = useMemo(
+    () =>
+      isRecorder ? getRequiredRecorderSlots(activeRecorderPitch, recorderSystem) : [],
+    [activeRecorderPitch, isRecorder, recorderSystem]
+  );
+  const activeRecorderLabel =
+    RECORDER_FINGERING[activeRecorderPitch]?.label || hud.upcomingNote?.solfege || '솔';
 
   return (
     <div className="game-shell">
       {/* 상단 HUD */}
       <div className="game-topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 22 }}>{meta.emoji}</span>
+          <img
+            src={meta.image}
+            alt={meta.name}
+            style={{
+              width: 34,
+              height: 34,
+              objectFit: 'contain',
+              background: 'rgba(255,255,255,0.1)',
+              borderRadius: 10,
+              padding: 3,
+            }}
+          />
           <div>
             <div style={{ fontWeight: 800, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <span>
@@ -974,6 +1266,26 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             <Music2 size={13} /> 터치음
           </button>
 
+          {isRecorder && (
+            <button
+              onClick={() => setRecorderLockMode((v) => !v)}
+              style={{
+                background: recorderLockMode
+                  ? 'rgba(250,204,21,0.25)'
+                  : 'rgba(148,163,184,0.15)',
+                color: recorderLockMode ? '#fde047' : '#cbd5e1',
+                border: '1px solid rgba(255,255,255,0.18)',
+                borderRadius: 999,
+                padding: '4px 10px',
+                fontSize: 11,
+                fontWeight: 700,
+              }}
+              title="PC 마우스나 키보드에서 여러 구멍을 차례로 클릭해 고정할 때 켜세요"
+            >
+              {recorderLockMode ? '📌 클릭고정(PC) ON' : '✋ 터치홀드'}
+            </button>
+          )}
+
           {meta.laneCount > 1 && (
             <button
               onClick={() => setEasyMode((v) => !v)}
@@ -996,45 +1308,142 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         </div>
       </div>
 
-      {/* 중앙 무대: 리코더일 때는 좌측에 실제 소프라노 리코더 지공 패널 배치 */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 200,
-          width: '100%',
-          maxWidth: isRecorder ? 840 : 720,
-          margin: '0 auto',
-          padding: '0 8px',
-          display: 'flex',
-          gap: 8,
-          overflow: 'hidden',
-        }}
-      >
-        {isRecorder && (
-          <RecorderFingeringPanel
-            activePitch={activeRecorderPitch}
-            system={recorderSystem}
-            onToggleSystem={() =>
-              setRecorderSystem((s) => (s === 'german' ? 'baroque' : 'german'))
-            }
-            onOpenChart={() => setShowFingeringChart(true)}
-          />
-        )}
-        <div
-          className="game-canvas-wrap"
-          style={{ maxWidth: 'none', margin: 0, borderRadius: 14, border: '1px solid rgba(148,163,184,0.16)' }}
-        >
-          <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
-        </div>
-      </div>
+      {/* 중앙 무대: 리코더는 좌측 5개 패드(왼손) - 중앙 실물 리코더 - 우측 4개 패드(오른손) */}
+      {isRecorder ? (
+        <>
+          <div
+            style={{
+              flex: 1,
+              minHeight: 280,
+              width: '100%',
+              maxWidth: 1120,
+              margin: '0 auto',
+              padding: '4px 6px 6px',
+              display: 'flex',
+              alignItems: 'stretch',
+              gap: 0,
+              overflow: 'hidden',
+            }}
+          >
+            {/* 좌측 5개 왼손 지공 패드 */}
+            <RecorderSidePadColumn
+              pads={RECORDER_LEFT_PADS}
+              heldSlots={recorderHeldSlots}
+              requiredSlots={activeRecorderRequiredSlots}
+              lockMode={recorderLockMode}
+              onPointerDownPad={handleRecorderPointerDown}
+              onPointerUpPad={handleRecorderPointerUp}
+            />
 
-      {/* 하단 실제 악기 패드 (피아노 건반 / 무지개 실로폰 / 작은북 이미지 / 큰북 이미지 / 리코더 지공 패드) */}
-      <InstrumentPadDeck
-        instrument={instrument}
-        pressedLanes={pressedLanes}
-        upcomingNote={hud.upcomingNote}
-        onHitLane={handleLaneHit}
-      />
+            {/* 중앙: 좌/우 방사형 노트 캔버스 + 실제 리코더 사진 오버레이 */}
+            <div
+              style={{
+                position: 'relative',
+                flex: 1,
+                minWidth: 160,
+                overflow: 'hidden',
+                borderTop: '1px solid rgba(148,163,184,0.18)',
+                borderBottom: '1px solid rgba(148,163,184,0.18)',
+              }}
+            >
+              <canvas
+                ref={canvasRef}
+                style={{ width: '100%', height: '100%', display: 'block' }}
+              />
+              <RecorderCenterOverlay
+                activePitch={activeRecorderPitch}
+                system={recorderSystem}
+                heldSlots={recorderHeldSlots}
+                onToggleSystem={() =>
+                  setRecorderSystem((s) => (s === 'german' ? 'baroque' : 'german'))
+                }
+                onOpenChart={() => setShowFingeringChart(true)}
+              />
+            </div>
+
+            {/* 우측 4개 오른손 지공 패드 */}
+            <RecorderSidePadColumn
+              pads={RECORDER_RIGHT_PADS}
+              heldSlots={recorderHeldSlots}
+              requiredSlots={activeRecorderRequiredSlots}
+              lockMode={recorderLockMode}
+              onPointerDownPad={handleRecorderPointerDown}
+              onPointerUpPad={handleRecorderPointerUp}
+            />
+          </div>
+
+          {/* 리코더 하단 운지 요약 안내 바 */}
+          <div
+            style={{
+              maxWidth: 1120,
+              width: '100%',
+              margin: '0 auto',
+              padding: '4px 12px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              fontSize: 12,
+              color: '#cbd5e1',
+            }}
+          >
+            <div>
+              🎯 다음 음 <strong style={{ color: '#fde047' }}>{activeRecorderLabel}</strong> 막을 구멍:{' '}
+              <strong style={{ color: '#34d399' }}>
+                {activeRecorderRequiredSlots
+                  .map((s) =>
+                    s < 5 ? RECORDER_LEFT_PADS[s].shortLabel : RECORDER_RIGHT_PADS[s - 5].shortLabel
+                  )
+                  .join(' · ')}{' '}
+                ({activeRecorderRequiredSlots.length}개)
+              </strong>
+            </div>
+            <div style={{ color: '#94a3b8', fontSize: 11 }}>
+              키보드 왼손 <strong>Q A S D F</strong> · 오른손 <strong>J K L ;</strong> (태블릿은 양손 동시 터치)
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div
+            style={{
+              flex: 1,
+              minHeight: 200,
+              width: '100%',
+              maxWidth: 780,
+              margin: '0 auto',
+              padding: '0 8px',
+              display: 'flex',
+              gap: 8,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              className="game-canvas-wrap"
+              style={{
+                maxWidth: 'none',
+                margin: 0,
+                borderRadius: 14,
+                border: '1px solid rgba(148,163,184,0.16)',
+              }}
+            >
+              <canvas
+                ref={canvasRef}
+                style={{ width: '100%', height: '100%', display: 'block' }}
+              />
+            </div>
+          </div>
+
+          {/* 하단 실제 악기 패드 (아코디언 / 실로폰 / 작은북 / 큰북) */}
+          <InstrumentPadDeck
+            instrument={instrument}
+            pressedLanes={pressedLanes}
+            upcomingNote={hud.upcomingNote}
+            onHitLane={handleLaneHit}
+          />
+        </>
+      )}
 
       {/* 교과서 소프라노 리코더 운지표 팝업 */}
       {showFingeringChart && (
