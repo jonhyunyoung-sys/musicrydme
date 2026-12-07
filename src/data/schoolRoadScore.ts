@@ -59,26 +59,26 @@ export const INSTRUMENTS: InstrumentMeta[] = [
     name: '아코디언',
     shortName: '아코디언',
     emoji: '🪗',
-    roleDesc: '따뜻한 화음 반주 · 베이스와 코드',
+    roleDesc: '피아노 건반 화음 반주 · 도~라 / 파#',
     color: '#10b981',
     bgGradient: 'from-emerald-500 to-teal-500',
     kind: 'melodic',
-    laneCount: 4,
-    laneKeys: ['D', 'F', 'J', 'K'],
-    laneLabels: ['낮은음', '중간음', '화음(낮)', '화음(높)'],
+    laneCount: 6,
+    laneKeys: ['A', 'S', 'D', 'F', 'J', 'K'],
+    laneLabels: ['도', '레', '미', '파/파#', '솔', '라'],
   },
   {
     id: 'xylophone',
     name: '실로폰',
     shortName: '실로폰',
     emoji: '🎼',
-    roleDesc: '통통 튀는 리듬 화음 · 맑은 울림',
+    roleDesc: '무지개 실로폰 음판 · 미~높은레',
     color: '#3b82f6',
     bgGradient: 'from-blue-500 to-indigo-500',
     kind: 'melodic',
-    laneCount: 4,
-    laneKeys: ['D', 'F', 'J', 'K'],
-    laneLabels: ['미~파#', '솔~라', '시~도', '화음/높은음'],
+    laneCount: 7,
+    laneKeys: ['A', 'S', 'D', 'F', 'J', 'K', 'L'],
+    laneLabels: ['미', '파/파#', '솔', '라', '시', '도↑', '레↑'],
   },
   {
     id: 'snare_drum',
@@ -146,6 +146,8 @@ export interface ScheduledNote {
   pitches: string[];
   solfege: string;
   lane: number;
+  /** 실제 건반/음판/드럼 타격 가능 레인 목록 (화음이면 2개 레인) */
+  hitLanes: number[];
   color: string;
   lyric?: string;
 }
@@ -193,29 +195,45 @@ function getNoteColor(pitches: string[]): string {
   return PITCH_COLOR_MAP[top] || '#38bdf8';
 }
 
-function mapNoteToLane(instrument: InstrumentId, pitches: string[], snareToggle: number): number {
-  if (instrument === 'bass_drum') return 0;
-  if (instrument === 'snare_drum') return snareToggle % 2;
+const ACCORDION_LANE: Record<string, number> = {
+  C4: 0,
+  D4: 1,
+  E4: 2,
+  F4: 3,
+  'F#4': 3,
+  G4: 4,
+  A4: 5,
+};
 
-  const topMidi = NOTE_SEMITONE[pitches[pitches.length - 1]] ?? 67;
+const XYLO_LANE: Record<string, number> = {
+  E4: 0,
+  F4: 1,
+  'F#4': 1,
+  G4: 2,
+  A4: 3,
+  B4: 4,
+  C5: 5,
+  D5: 6,
+};
+
+function mapNoteToLanes(instrument: InstrumentId, pitches: string[], snareToggle: number): number[] {
+  if (instrument === 'bass_drum') return [0];
+  if (instrument === 'snare_drum') return [snareToggle % 2];
+
   if (instrument === 'accordion') {
-    if (pitches.length >= 2) {
-      return topMidi >= 69 ? 3 : 2;
-    }
-    return topMidi <= 64 ? 0 : 1;
+    const lanes = pitches.map((p) => ACCORDION_LANE[p] ?? 0);
+    return Array.from(new Set(lanes)).sort((a, b) => a - b);
   }
   if (instrument === 'xylophone') {
-    if (pitches.length >= 2) return 3;
-    if (topMidi <= 66) return 0; // E4, F4, F#4
-    if (topMidi <= 69) return 1; // G4, A4
-    if (topMidi <= 72) return 2; // B4, C5
-    return 3; // D5+
+    const lanes = pitches.map((p) => XYLO_LANE[p] ?? 2);
+    return Array.from(new Set(lanes)).sort((a, b) => a - b);
   }
-  // recorder_high & recorder_low
-  if (topMidi <= 64) return 0; // C4, D4, E4
-  if (topMidi <= 67) return 1; // F4, F#4, G4
-  if (topMidi <= 71) return 2; // A4, B4
-  return 3; // C5, D5, E5
+  // recorder_high & recorder_low (4개 음역 레인)
+  const topMidi = NOTE_SEMITONE[pitches[pitches.length - 1]] ?? 67;
+  if (topMidi <= 64) return [0]; // C4, D4, E4
+  if (topMidi <= 67) return [1]; // F4, F#4, G4
+  if (topMidi <= 71) return [2]; // A4, B4
+  return [3]; // C5, D5, E5
 }
 
 // ============================================================================
@@ -478,7 +496,8 @@ export function buildScore(section: SectionMode): BuiltScore {
       }
 
       rawNotes.forEach((rn, ni) => {
-        const lane = mapNoteToLane(inst, rn.pitches, snareCounter.count);
+        const hitLanes = mapNoteToLanes(inst, rn.pitches, snareCounter.count);
+        const lane = hitLanes[0] ?? 0;
         if (inst === 'snare_drum') snareCounter.count++;
 
         const scheduled: ScheduledNote = {
@@ -491,6 +510,7 @@ export function buildScore(section: SectionMode): BuiltScore {
           pitches: rn.pitches,
           solfege: formatSolfege(rn.pitches),
           lane,
+          hitLanes,
           color: getNoteColor(rn.pitches),
           lyric: rn.lyric,
         };

@@ -11,9 +11,13 @@ fs.writeFileSync(
   `export const GAS_CODE_SOURCE = ${JSON.stringify(gasCode)};\n`
 );
 
-// 2. docs 폴더 초기화
+// 2. docs 폴더 초기화 및 public/assets 복사
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
+const publicAssets = path.join(root, 'public', 'assets');
+if (fs.existsSync(publicAssets)) {
+  fs.cpSync(publicAssets, path.join(outDir, 'assets'), { recursive: true });
+}
 
 // 3. Bun 네이티브 번들링 (TSX + CSS, 프로덕션 모드)
 const result = await Bun.build({

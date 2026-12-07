@@ -25,6 +25,14 @@ import {
 } from '../data/schoolRoadScore';
 import { ensembleSynth } from '../audio/ensembleSynth';
 import {
+  getSectionBeatZeroSec,
+  getSectionLeadInStartSec,
+  getTextbookAudioUrl,
+  TEXTBOOK_ORIG_BPM,
+  TEXTBOOK_ORIG_SEC_PER_BEAT,
+  textbookAudio,
+} from '../audio/textbookAudio';
+import {
   AnalyticsResponse,
   clockSync,
   fetchAnalytics,
@@ -58,7 +66,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
   gasStatus,
   onRecheckGas,
 }) => {
-  const [bpm, setBpm] = useState(92);
+  const [bpm, setBpm] = useState(TEXTBOOK_ORIG_BPM);
   const [section, setSection] = useState<SectionMode>('full');
   const [guideMode, setGuideMode] = useState<'backing' | 'full_guide' | 'silent_self'>('backing');
   const [speakerAudioOn, setSpeakerAudioOn] = useState(true);
@@ -141,61 +149,37 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gasStatus, room, analyticsFilterRoom]);
 
-  // 교사 지휘자 모니터(교실 스피커 합주 반주 + 실시간 악기 인디케이터)
+  // 교사 지휘자 모니터(교실 스피커 공식 교과서 MP3 재생 + 실시간 6악기 인디케이터)
   const speakerAudioRef = useRef(speakerAudioOn);
   useEffect(() => {
     speakerAudioRef.current = speakerAudioOn;
+    textbookAudio.setVolume(speakerAudioOn ? 0.92 : 0);
   }, [speakerAudioOn]);
 
   useEffect(() => {
     if (!conductorRun) return;
     const built = buildScore(conductorRun.section);
-    const secPerBeat = 60 / conductorRun.bpm;
-    const msPerBeat = secPerBeat * 1000;
-    const scheduledNotes = new Set<string>();
-    const scheduledClicks = new Set<number>();
+    const msPerBeat = (60 / conductorRun.bpm) * 1000;
+    const beatZeroSec = getSectionBeatZeroSec(conductorRun.section);
     let rafId = 0;
     let lastUi = 0;
 
-    ensembleSynth.ensureContext();
-
     const loop = (perfNow: number) => {
-      const nowBeat = (Date.now() - conductorRun.songZeroLocalMs) / msPerBeat;
-      const audioNow = ensembleSynth.getCurrentTime();
-      const lookahead = nowBeat + 0.28;
-
-      // 카운트인 클릭
-      for (let b = -4; b < built.totalBeats; b++) {
-        if (b >= nowBeat - 0.05 && b <= lookahead && !scheduledClicks.has(b)) {
-          scheduledClicks.add(b);
-          if (speakerAudioRef.current && (b < 0 || b % 4 === 0)) {
-            const delta = Math.max(0, (b - nowBeat) * secPerBeat);
-            ensembleSynth.playClick(((b % 4) + 4) % 4 === 0, audioNow + delta, b < 0 ? 0.45 : 0.14);
+      const audioEl = textbookAudio.getElement();
+      let nowBeat: number;
+      if (!conductorRun.isLiveBroadcast && !audioEl.paused && audioEl.readyState >= 2) {
+        nowBeat = (audioEl.currentTime - beatZeroSec) / TEXTBOOK_ORIG_SEC_PER_BEAT;
+      } else {
+        nowBeat = (Date.now() - conductorRun.songZeroLocalMs) / msPerBeat;
+        if (conductorRun.isLiveBroadcast && !audioEl.paused && audioEl.readyState >= 2) {
+          const expectedSec = beatZeroSec + nowBeat * TEXTBOOK_ORIG_SEC_PER_BEAT;
+          if (expectedSec >= 0 && Math.abs(audioEl.currentTime - expectedSec) > 0.18) {
+            try {
+              audioEl.currentTime = expectedSec;
+            } catch {
+              // ignore
+            }
           }
-        }
-      }
-
-      // 6개 악기 전체 반주 스케줄링
-      for (const note of built.allNotes) {
-        if (note.absBeat < nowBeat - 0.05) continue;
-        if (note.absBeat > lookahead) break;
-        if (scheduledNotes.has(note.id)) continue;
-        scheduledNotes.add(note.id);
-        if (speakerAudioRef.current) {
-          const delta = Math.max(0, (note.absBeat - nowBeat) * secPerBeat);
-          const vol =
-            note.instrument === 'recorder_high'
-              ? 0.45
-              : note.instrument === 'bass_drum'
-              ? 0.45
-              : 0.34;
-          ensembleSynth.playNote(
-            note.instrument,
-            note.pitches,
-            note.dur * secPerBeat,
-            vol,
-            audioNow + delta
-          );
         }
       }
 
@@ -234,6 +218,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       }
 
       if (nowBeat >= built.totalBeats + 1.5) {
+        textbookAudio.stop();
         setConductorRun(null);
         showToast('합주 연주가 완료되었습니다! 잠시 후 학생 결과가 집계됩니다.');
         window.setTimeout(() => loadAnalytics(), 2600);
@@ -244,7 +229,10 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      textbookAudio.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conductorRun]);
 
@@ -252,8 +240,17 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     ensembleSynth.ensureContext();
     setBusyAction(true);
     try {
-      // 4박 카운트인 + 네트워크 여유(2.2초)를 합쳐 모든 기기가 동시에 시작하도록 예약
-      const leadTimeMs = Math.max(4600, Math.round((60 / bpm) * 4 * 1000 + 1800));
+      const leadStartSec = getSectionLeadInStartSec(section);
+      const beatZeroSec = getSectionBeatZeroSec(section);
+      const rate = Math.max(0.6, Math.min(1.3, bpm / (60 / TEXTBOOK_ORIG_SEC_PER_BEAT)));
+      const introRealMs = Math.round(((beatZeroSec - leadStartSec) / rate) * 1000);
+      const leadTimeMs = Math.max(4800, introRealMs);
+
+      const url = getTextbookAudioUrl('ensemble', 'recorder_high');
+      if (speakerAudioOn) {
+        textbookAudio.startFrom(url, leadStartSec, bpm, 0.92);
+      }
+
       const res = await startEnsemble({
         room,
         bpm,
@@ -271,6 +268,7 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
       });
       showToast('모든 학생 기기로 일제 합주 시작 신호를 전송했습니다!');
     } catch (err) {
+      textbookAudio.stop();
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === 'GAS_NOT_DEPLOYED') {
         setShowGasModal(true);
@@ -284,17 +282,24 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
 
   const handleLocalPreview = () => {
     ensembleSynth.ensureContext();
-    const countInMs = (60 / bpm) * 4 * 1000;
+    const url = getTextbookAudioUrl('ensemble', 'recorder_high');
+    const leadStartSec = getSectionLeadInStartSec(section);
+    const beatZeroSec = getSectionBeatZeroSec(section);
+    const rate = Math.max(0.6, Math.min(1.3, bpm / (60 / TEXTBOOK_ORIG_SEC_PER_BEAT)));
+    const introRealMs = ((beatZeroSec - leadStartSec) / rate) * 1000;
+
+    textbookAudio.startFrom(url, leadStartSec, bpm, speakerAudioOn ? 0.92 : 0);
     setConductorRun({
-      songZeroLocalMs: Date.now() + countInMs,
+      songZeroLocalMs: Date.now() + introRealMs,
       bpm,
       section,
       isLiveBroadcast: false,
     });
-    showToast('교사 화면에서 6악기 전체 합주를 시범 재생합니다.');
+    showToast('교사 PC에서 교과서 공식 기악합주 음원을 재생합니다.');
   };
 
   const handleStop = async () => {
+    textbookAudio.stop();
     setConductorRun(null);
     setBusyAction(true);
     try {
@@ -672,8 +677,8 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input
                 type="range"
-                min={68}
-                max={116}
+                min={76}
+                max={124}
                 step={2}
                 value={bpm}
                 onChange={(e) => setBpm(Number(e.target.value))}
@@ -683,9 +688,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
                 type="button"
                 className="btn btn-ghost"
                 style={{ padding: '6px 10px', fontSize: 12 }}
-                onClick={() => setBpm(92)}
+                onClick={() => setBpm(TEXTBOOK_ORIG_BPM)}
               >
-                보통(92)
+                원곡({TEXTBOOK_ORIG_BPM})
               </button>
             </div>
           </div>

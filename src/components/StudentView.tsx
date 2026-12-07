@@ -20,6 +20,16 @@ import {
 } from '../data/schoolRoadScore';
 import { ensembleSynth } from '../audio/ensembleSynth';
 import {
+  getSectionBeatZeroSec,
+  getSectionLeadInStartSec,
+  getTextbookAudioUrl,
+  TEXTBOOK_ORIG_BPM,
+  TEXTBOOK_ORIG_SEC_PER_BEAT,
+  textbookAudio,
+  TextbookTrackMode,
+  TRACK_MODE_OPTIONS,
+} from '../audio/textbookAudio';
+import {
   clockSync,
   GasConnectionStatus,
   joinRoom,
@@ -41,6 +51,7 @@ interface ActiveSessionConfig {
   sessionId: string;
   bpm: number;
   section: SectionMode;
+  trackMode: TextbookTrackMode;
   guideMode: 'backing' | 'full_guide' | 'silent_self';
   songZeroLocalMs: number;
   isLiveEnsemble: boolean;
@@ -68,9 +79,10 @@ export const StudentView: React.FC<StudentViewProps> = ({
     }
   });
 
-  // 혼자 연습 설정
-  const [soloBpm, setSoloBpm] = useState(92);
-  const [soloSection, setSoloSection] = useState<SectionMode>('part_a');
+  // 혼자 연습 설정 (교과서 원곡 기본 110 BPM)
+  const [soloBpm, setSoloBpm] = useState(TEXTBOOK_ORIG_BPM);
+  const [soloSection, setSoloSection] = useState<SectionMode>('full');
+  const [soloTrackMode, setSoloTrackMode] = useState<TextbookTrackMode>('ensemble');
 
   // 실시간 대기실 상태
   const [roster, setRoster] = useState<RosterStudent[]>([]);
@@ -126,8 +138,14 @@ export const StudentView: React.FC<StudentViewProps> = ({
             ensembleSynth.ensureContext();
             setActiveSession({
               sessionId: res.state.sessionId,
-              bpm: res.state.bpm || 92,
+              bpm: res.state.bpm || TEXTBOOK_ORIG_BPM,
               section: (res.state.section as SectionMode) || 'full',
+              trackMode:
+                res.state.guideMode === 'full_guide'
+                  ? 'part_focus'
+                  : res.state.guideMode === 'silent_self'
+                  ? 'mr'
+                  : 'ensemble',
               guideMode: res.state.guideMode || 'backing',
               songZeroLocalMs: localStart,
               isLiveEnsemble: true,
@@ -189,13 +207,22 @@ export const StudentView: React.FC<StudentViewProps> = ({
 
   const startSoloPractice = () => {
     ensembleSynth.ensureContext();
-    const countInMs = (60 / soloBpm) * 4 * 1000;
+    const url = getTextbookAudioUrl(soloTrackMode, instrument);
+    const leadStartSec = getSectionLeadInStartSec(soloSection);
+    const beatZeroSec = getSectionBeatZeroSec(soloSection);
+    const rate = Math.max(0.6, Math.min(1.3, soloBpm / (60 / TEXTBOOK_ORIG_SEC_PER_BEAT)));
+    const introRealMs = ((beatZeroSec - leadStartSec) / rate) * 1000;
+
+    // 버튼 클릭 제스처 안에서 교과서 MP3를 즉시 재생 시작(자동재생 차단 방지!)
+    textbookAudio.startFrom(url, leadStartSec, soloBpm, 0.9);
+
     setActiveSession({
       sessionId: `SOLO_${Date.now()}`,
       bpm: soloBpm,
       section: soloSection,
+      trackMode: soloTrackMode,
       guideMode: 'backing',
-      songZeroLocalMs: Date.now() + countInMs,
+      songZeroLocalMs: Date.now() + introRealMs,
       isLiveEnsemble: false,
     });
     setScreen('playing');
@@ -237,8 +264,10 @@ export const StudentView: React.FC<StudentViewProps> = ({
         instrument={instrument}
         bpm={activeSession.bpm}
         section={activeSession.section}
+        trackMode={activeSession.trackMode}
         guideMode={activeSession.guideMode}
         songZeroLocalMs={activeSession.songZeroLocalMs}
+        isLiveEnsemble={activeSession.isLiveEnsemble}
         studentName={studentName.trim() || '학생'}
         onFinish={handleFinish}
         onExit={() => setScreen(activeSession.isLiveEnsemble ? 'lobby' : 'setup')}
@@ -689,6 +718,23 @@ export const StudentView: React.FC<StudentViewProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <select
+              value={soloTrackMode}
+              onChange={(e) => setSoloTrackMode(e.target.value as TextbookTrackMode)}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                fontWeight: 700,
+                fontSize: 13,
+              }}
+            >
+              {TRACK_MODE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  🎵 {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
               value={soloSection}
               onChange={(e) => setSoloSection(e.target.value as SectionMode)}
               style={{
@@ -716,13 +762,12 @@ export const StudentView: React.FC<StudentViewProps> = ({
                 fontSize: 13,
               }}
             >
-              <option value={76}>천천히 (76 BPM)</option>
-              <option value={84}>조금 천천히 (84 BPM)</option>
-              <option value={92}>보통 빠르게 (92 BPM)</option>
-              <option value={104}>경쾌하게 (104 BPM)</option>
+              <option value={82}>느리게 연습 (82 BPM)</option>
+              <option value={94}>보통 연습 (94 BPM)</option>
+              <option value={110}>교과서 원곡 빠르기 (110 BPM)</option>
             </select>
             <button className="btn btn-accent" onClick={startSoloPractice}>
-              <Play size={17} /> 혼자 연습하기
+              <Play size={17} /> 혼자 연습하기 (교과서 음원)
             </button>
           </div>
         </div>
