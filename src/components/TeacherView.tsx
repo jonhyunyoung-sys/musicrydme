@@ -14,7 +14,9 @@ import {
   VolumeX,
   Share2,
   AlertTriangle,
+  QrCode,
 } from 'lucide-react';
+import qrcode from 'qrcode-generator';
 import {
   buildScore,
   INSTRUMENT_MAP,
@@ -60,12 +62,38 @@ interface ConductorRun {
   isLiveBroadcast: boolean;
 }
 
+const TEACHER_GRADE_OPTIONS = [1, 2, 3, 4, 5, 6];
+const TEACHER_CLASS_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
+
+function parseTeacherGradeClass(roomCode: string): { grade: number; classNum: number } {
+  const m = String(roomCode || '').match(/(\d+)\s*[-학년]\s*(\d+)/);
+  if (m) {
+    return {
+      grade: Math.min(6, Math.max(1, Number(m[1]) || 5)),
+      classNum: Math.min(12, Math.max(1, Number(m[2]) || 1)),
+    };
+  }
+  return { grade: 5, classNum: 1 };
+}
+
+function buildQrDataUri(text: string): string {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createDataURL(8, 16);
+}
+
 export const TeacherView: React.FC<TeacherViewProps> = ({
   room,
   onRoomChange,
   gasStatus,
   onRecheckGas,
 }) => {
+  const { grade: teacherGrade, classNum: teacherClass } = useMemo(
+    () => parseTeacherGradeClass(room),
+    [room]
+  );
+  const [showQrModal, setShowQrModal] = useState(false);
   const [bpm, setBpm] = useState(TEXTBOOK_ORIG_BPM);
   const [section, setSection] = useState<SectionMode>('full');
   const [guideMode, setGuideMode] = useState<'backing' | 'full_guide' | 'silent_self'>('backing');
@@ -313,11 +341,24 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     }
   };
 
+  const studentJoinUrl = useMemo(() => {
+    try {
+      return `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(room)}`;
+    } catch {
+      return `https://jonhyunyoung-sys.github.io/musicrydme/?room=${encodeURIComponent(room)}`;
+    }
+  }, [room]);
+
+  const studentQrDataUri = useMemo(() => {
+    try {
+      return buildQrDataUri(studentJoinUrl);
+    } catch {
+      return '';
+    }
+  }, [studentJoinUrl]);
+
   const copyStudentLink = () => {
-    const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(
-      room
-    )}`;
-    navigator.clipboard.writeText(url).then(() => {
+    navigator.clipboard.writeText(studentJoinUrl).then(() => {
       setCopiedLink(true);
       showToast('학생 입장 링크가 복사되었습니다!');
       setTimeout(() => setCopiedLink(false), 2000);
@@ -381,6 +422,13 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
     };
     roster.forEach((stu) => {
       if (map[stu.instrument]) map[stu.instrument].push(stu);
+    });
+    (Object.keys(map) as InstrumentId[]).forEach((key) => {
+      map[key].sort((a, b) =>
+        String(a.studentName || '').localeCompare(String(b.studentName || ''), 'ko', {
+          numeric: true,
+        })
+      );
     });
     return map;
   }, [roster]);
@@ -610,6 +658,9 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
             </h1>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => setShowQrModal(true)}>
+              <QrCode size={16} /> 학생 접속 QR코드
+            </button>
             <button className="btn btn-ghost" onClick={copyStudentLink}>
               {copiedLink ? <Check size={16} /> : <Share2 size={16} />} 학생 입장 링크 복사
             </button>
@@ -629,21 +680,48 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
         >
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 6 }}>
-              학급 방 코드
+              학급 선택 (방 코드: {room})
             </label>
-            <input
-              type="text"
-              value={room}
-              onChange={(e) => onRoomChange(e.target.value.toUpperCase())}
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 12,
-                border: '2px solid #cbd5e1',
-                fontWeight: 800,
-                fontSize: 15,
-              }}
-            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <select
+                value={teacherGrade}
+                onChange={(e) => onRoomChange(`${Number(e.target.value)}-${teacherClass}`)}
+                style={{
+                  width: '100%',
+                  padding: '10px 10px',
+                  borderRadius: 12,
+                  border: '2px solid #cbd5e1',
+                  fontWeight: 800,
+                  fontSize: 14,
+                  background: '#fff',
+                }}
+              >
+                {TEACHER_GRADE_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                    {g}학년
+                  </option>
+                ))}
+              </select>
+              <select
+                value={teacherClass}
+                onChange={(e) => onRoomChange(`${teacherGrade}-${Number(e.target.value)}`)}
+                style={{
+                  width: '100%',
+                  padding: '10px 10px',
+                  borderRadius: 12,
+                  border: '2px solid #cbd5e1',
+                  fontWeight: 800,
+                  fontSize: 14,
+                  background: '#fff',
+                }}
+              >
+                {TEACHER_CLASS_OPTIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}반
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
@@ -1140,6 +1218,103 @@ export const TeacherView: React.FC<TeacherViewProps> = ({
           </>
         )}
       </div>
+
+      {/* 학생 접속 QR코드 모달 */}
+      {showQrModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 65,
+          }}
+          onClick={() => setShowQrModal(false)}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: 460,
+              width: '100%',
+              padding: 26,
+              textAlign: 'center',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 12,
+              }}
+            >
+              <span className="badge badge-blue">
+                {teacherGrade}학년 {teacherClass}반 학생 접속용 QR
+              </span>
+              <button
+                className="btn btn-ghost"
+                style={{ padding: '6px 12px' }}
+                onClick={() => setShowQrModal(false)}
+              >
+                닫기
+              </button>
+            </div>
+
+            <h3 className="font-display" style={{ margin: '0 0 8px', fontSize: 26 }}>
+              📱 QR코드로 바로 합주 입장!
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+              접속하면 <strong>{teacherGrade}학년 {teacherClass}반</strong>이 자동 선택되고 랜덤 악기가 배정됩니다.
+              <br />
+              드롭다운에서 <strong>출석번호</strong>만 고르면 바로 준비 완료!
+            </p>
+
+            {studentQrDataUri && (
+              <div
+                style={{
+                  display: 'inline-block',
+                  padding: 14,
+                  background: '#fff',
+                  borderRadius: 20,
+                  border: '2px solid #e2e8f0',
+                  boxShadow: '0 10px 25px rgba(15, 23, 42, 0.08)',
+                  marginBottom: 14,
+                }}
+              >
+                <img
+                  src={studentQrDataUri}
+                  alt="학생 접속 QR코드"
+                  style={{ width: 260, height: 260, display: 'block', imageRendering: 'pixelated' }}
+                />
+              </div>
+            )}
+
+            <div
+              style={{
+                background: '#f8fafc',
+                borderRadius: 12,
+                padding: '8px 12px',
+                fontSize: 12,
+                color: '#334155',
+                wordBreak: 'break-all',
+                fontFamily: 'monospace',
+                marginBottom: 14,
+              }}
+            >
+              {studentJoinUrl}
+            </div>
+
+            <button className="btn btn-primary" onClick={copyStudentLink} style={{ width: '100%' }}>
+              {copiedLink ? <Check size={16} /> : <Copy size={16} />}{' '}
+              {copiedLink ? '입장 링크 복사됨!' : '학생 입장 링크 복사'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Apps Script 코드 & 배포 ID 설정 모달 */}
       {showGasModal && (

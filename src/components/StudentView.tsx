@@ -60,6 +60,20 @@ interface ActiveSessionConfig {
   forcedNotice?: string;
 }
 
+const GRADE_OPTIONS = [1, 2, 3, 4, 5, 6];
+const CLASS_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
+const NUMBER_OPTIONS = Array.from({ length: 35 }, (_, i) => i + 1);
+
+function parseGradeClass(roomCode: string): { grade: number; classNum: number } {
+  const m = String(roomCode || '').match(/(\d+)\s*[-학년]\s*(\d+)/);
+  if (m) {
+    const g = Math.min(6, Math.max(1, Number(m[1]) || 5));
+    const c = Math.min(12, Math.max(1, Number(m[2]) || 1));
+    return { grade: g, classNum: c };
+  }
+  return { grade: 5, classNum: 1 };
+}
+
 function pickRandomInstrument(exclude?: InstrumentId): InstrumentId {
   const candidates = exclude
     ? INSTRUMENTS.filter((item) => item.id !== exclude)
@@ -74,15 +88,27 @@ export const StudentView: React.FC<StudentViewProps> = ({
 }) => {
   // 기본으로 대기실 입장 상태 + 6개 악기 중 랜덤 자동 배정
   const [screen, setScreen] = useState<StudentScreen>('lobby');
-  const [studentName, setStudentName] = useState(() => {
+  const { grade, classNum } = useMemo(() => parseGradeClass(room), [room]);
+  const [attendanceNum, setAttendanceNum] = useState<string>(() => {
     try {
-      return localStorage.getItem('musicrydme_student_name') || '';
+      const sp = new URLSearchParams(window.location.search);
+      const fromUrl = sp.get('num') || sp.get('number');
+      if (fromUrl && /^\d+$/.test(fromUrl)) {
+        const n = Number(fromUrl);
+        if (n >= 1 && n <= 35) return String(n);
+      }
+      const saved = localStorage.getItem('musicrydme_attendance_num') || '';
+      if (/^\d+$/.test(saved)) {
+        const n = Number(saved);
+        if (n >= 1 && n <= 35) return String(n);
+      }
+      return '';
     } catch {
       return '';
     }
   });
-  const [fallbackStudentName] = useState(
-    () => `학생 ${10 + Math.floor(Math.random() * 90)}`
+  const [fallbackCode] = useState(
+    () => String(10 + Math.floor(Math.random() * 90))
   );
   const [instrument, setInstrument] = useState<InstrumentId>(() => pickRandomInstrument());
   const [isRandomAssigned, setIsRandomAssigned] = useState(true);
@@ -101,17 +127,24 @@ export const StudentView: React.FC<StudentViewProps> = ({
   const lastStartedSessionIdRef = useRef<string>('');
   const previewTimersRef = useRef<number[]>([]);
 
+  // 학생 표시 이름 및 서버 전송용 학번 표기
+  const displayName = attendanceNum
+    ? `${grade}학년 ${classNum}반 ${attendanceNum}번`
+    : `${grade}학년 ${classNum}반 (번호 미선택)`;
+  const serverStudentName = attendanceNum
+    ? `${grade}-${classNum} ${attendanceNum}번`
+    : `${grade}-${classNum} 학생${fallbackCode}`;
+
   // 폴링 루프에서 최신 상태를 안정적으로 참조하기 위한 refs
   const screenRef = useRef<StudentScreen>(screen);
   const activeSessionRef = useRef<ActiveSessionConfig | null>(activeSession);
-  const studentNameRef = useRef<string>(studentName);
+  const serverStudentNameRef = useRef<string>(serverStudentName);
   const instrumentRef = useRef<InstrumentId>(instrument);
 
   // 결과 화면 상태
   const [lastResult, setLastResult] = useState<GameFinishedStats | null>(null);
   const [uploadState, setUploadState] = useState<'idle' | 'sending' | 'saved' | 'failed'>('idle');
 
-  const displayName = studentName.trim() || fallbackStudentName;
   const meta = INSTRUMENT_MAP[instrument];
   const scorePreview = useMemo(() => buildScore('full'), []);
 
@@ -124,8 +157,8 @@ export const StudentView: React.FC<StudentViewProps> = ({
   }, [activeSession]);
 
   useEffect(() => {
-    studentNameRef.current = studentName;
-  }, [studentName]);
+    serverStudentNameRef.current = serverStudentName;
+  }, [serverStudentName]);
 
   useEffect(() => {
     instrumentRef.current = instrument;
@@ -133,11 +166,19 @@ export const StudentView: React.FC<StudentViewProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem('musicrydme_student_name', studentName);
+      localStorage.setItem('musicrydme_attendance_num', attendanceNum);
     } catch {
       // ignore
     }
-  }, [studentName]);
+  }, [attendanceNum]);
+
+  const handleGradeChange = (nextGrade: number) => {
+    onRoomChange(`${nextGrade}-${classNum}`);
+  };
+
+  const handleClassChange = (nextClass: number) => {
+    onRoomChange(`${grade}-${nextClass}`);
+  };
 
   const clearPreviewTimers = () => {
     previewTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -156,7 +197,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
       try {
         const curScreen = screenRef.current;
         const curSession = activeSessionRef.current;
-        const curName = studentNameRef.current.trim() || fallbackStudentName;
+        const curName = serverStudentNameRef.current;
         const curInstrument = instrumentRef.current;
         const readyState =
           curScreen === 'playing'
@@ -247,7 +288,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [room, instrument, fallbackStudentName]);
+  }, [room, instrument, attendanceNum, fallbackCode]);
 
   const previewInstrumentSound = (id: InstrumentId) => {
     clearPreviewTimers();
@@ -327,7 +368,7 @@ export const StudentView: React.FC<StudentViewProps> = ({
         await submitPerformanceResult({
           sessionId: activeSession.sessionId,
           room,
-          studentName: displayName,
+          studentName: serverStudentName,
           instrument,
           bpm: activeSession.bpm,
           section: activeSession.section,
@@ -594,59 +635,145 @@ export const StudentView: React.FC<StudentViewProps> = ({
             </div>
           )}
 
-          {/* 대기실 내 간편 이름 / 방 코드 입력 */}
+          {/* 대기실 내 학년 / 반 / 출석번호 드롭다운 선택 */}
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: '2fr 1fr',
-              gap: 10,
+              background: attendanceNum ? '#f8fafc' : '#eff6ff',
+              border: attendanceNum ? '1px solid #e2e8f0' : '2px solid #3b82f6',
+              borderRadius: 16,
+              padding: 14,
               marginBottom: 16,
-              background: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: 14,
-              padding: 12,
             }}
           >
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 4, color: '#475569' }}>
-                내 이름 (미입력 시 &apos;{fallbackStudentName}&apos;)
-              </label>
-              <input
-                type="text"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-                placeholder="예: 3번 김민수"
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1.5px solid #cbd5e1',
-                  fontSize: 14,
-                  fontWeight: 600,
-                  background: '#fff',
-                }}
-              />
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 10,
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
+                🎓 내 학년 · 반 · 출석번호 선택
+              </span>
+              {!attendanceNum ? (
+                <span className="badge badge-blue">출석번호를 선택해 주세요!</span>
+              ) : (
+                <span className="badge badge-green">
+                  <CheckCircle2 size={13} /> {displayName} 설정 완료
+                </span>
+              )}
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 800, marginBottom: 4, color: '#475569' }}>
-                학급 방 코드
-              </label>
-              <input
-                type="text"
-                value={room}
-                onChange={(e) => onRoomChange(e.target.value.toUpperCase())}
-                placeholder="5-1"
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1.5px solid #cbd5e1',
-                  fontSize: 14,
-                  fontWeight: 800,
-                  textTransform: 'uppercase',
-                  background: '#fff',
-                }}
-              />
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 10,
+              }}
+            >
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    marginBottom: 4,
+                    color: '#475569',
+                  }}
+                >
+                  학년
+                </label>
+                <select
+                  value={grade}
+                  onChange={(e) => handleGradeChange(Number(e.target.value))}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    border: '2px solid #cbd5e1',
+                    fontSize: 15,
+                    fontWeight: 800,
+                    background: '#fff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {GRADE_OPTIONS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}학년
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    marginBottom: 4,
+                    color: '#475569',
+                  }}
+                >
+                  반
+                </label>
+                <select
+                  value={classNum}
+                  onChange={(e) => handleClassChange(Number(e.target.value))}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    border: '2px solid #cbd5e1',
+                    fontSize: 15,
+                    fontWeight: 800,
+                    background: '#fff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {CLASS_OPTIONS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}반
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    marginBottom: 4,
+                    color: attendanceNum ? '#475569' : '#2563eb',
+                  }}
+                >
+                  출석번호
+                </label>
+                <select
+                  value={attendanceNum}
+                  onChange={(e) => setAttendanceNum(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    border: attendanceNum ? '2px solid #cbd5e1' : '2px solid #2563eb',
+                    fontSize: 15,
+                    fontWeight: 800,
+                    background: '#fff',
+                    color: attendanceNum ? '#0f172a' : '#2563eb',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <option value="">번호 선택</option>
+                  {NUMBER_OPTIONS.map((n) => (
+                    <option key={n} value={String(n)}>
+                      {n}번
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -780,11 +907,11 @@ export const StudentView: React.FC<StudentViewProps> = ({
           </div>
         </div>
 
-        {/* 학생 정보 & 방 코드 */}
+        {/* 학생 정보: 학년 / 반 / 출석번호 드롭다운 */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: '2fr 1fr',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
             gap: 12,
             marginBottom: 20,
           }}
@@ -793,34 +920,11 @@ export const StudentView: React.FC<StudentViewProps> = ({
             <label
               style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 6 }}
             >
-              내 이름 (또는 번호 + 이름)
+              학년
             </label>
-            <input
-              type="text"
-              value={studentName}
-              onChange={(e) => setStudentName(e.target.value)}
-              placeholder="예: 3번 김민수"
-              style={{
-                width: '100%',
-                padding: '12px 14px',
-                borderRadius: 12,
-                border: '2px solid #cbd5e1',
-                fontSize: 15,
-                fontWeight: 600,
-              }}
-            />
-          </div>
-          <div>
-            <label
-              style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 6 }}
-            >
-              학급 방 코드
-            </label>
-            <input
-              type="text"
-              value={room}
-              onChange={(e) => onRoomChange(e.target.value.toUpperCase())}
-              placeholder="5-1"
+            <select
+              value={grade}
+              onChange={(e) => handleGradeChange(Number(e.target.value))}
               style={{
                 width: '100%',
                 padding: '12px 14px',
@@ -828,9 +932,68 @@ export const StudentView: React.FC<StudentViewProps> = ({
                 border: '2px solid #cbd5e1',
                 fontSize: 15,
                 fontWeight: 800,
-                textTransform: 'uppercase',
+                background: '#fff',
               }}
-            />
+            >
+              {GRADE_OPTIONS.map((g) => (
+                <option key={g} value={g}>
+                  {g}학년
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 6 }}
+            >
+              반
+            </label>
+            <select
+              value={classNum}
+              onChange={(e) => handleClassChange(Number(e.target.value))}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 12,
+                border: '2px solid #cbd5e1',
+                fontSize: 15,
+                fontWeight: 800,
+                background: '#fff',
+              }}
+            >
+              {CLASS_OPTIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c}반
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              style={{ display: 'block', fontSize: 13, fontWeight: 800, marginBottom: 6 }}
+            >
+              출석번호
+            </label>
+            <select
+              value={attendanceNum}
+              onChange={(e) => setAttendanceNum(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 12,
+                border: attendanceNum ? '2px solid #cbd5e1' : '2px solid #2563eb',
+                fontSize: 15,
+                fontWeight: 800,
+                background: '#fff',
+              }}
+            >
+              <option value="">번호 선택</option>
+              {NUMBER_OPTIONS.map((n) => (
+                <option key={n} value={String(n)}>
+                  {n}번
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

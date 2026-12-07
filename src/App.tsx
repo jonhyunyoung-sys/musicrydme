@@ -15,13 +15,39 @@ function readInitialParam(key: string, fallback: string): string {
   }
 }
 
+function readInitialRoom(): string {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    const urlRoom = sp.get('room');
+    if (urlRoom && urlRoom.trim()) return urlRoom.trim().toUpperCase();
+    const g = sp.get('grade');
+    const c = sp.get('class');
+    if (g && c && /^\d+$/.test(g) && /^\d+$/.test(c)) {
+      return `${g}-${c}`;
+    }
+    const saved = localStorage.getItem('musicrydme_room');
+    if (saved && saved.trim()) return saved.trim().toUpperCase();
+  } catch {
+    // ignore
+  }
+  return '5-1';
+}
+
 export default function App() {
   const [role, setRole] = useState<AppRole>(() =>
     readInitialParam('mode', 'student') === 'teacher' ? 'teacher' : 'student'
   );
-  const [room, setRoom] = useState<string>(() =>
-    readInitialParam('room', '5-1').toUpperCase()
-  );
+  const [room, setRoom] = useState<string>(() => readInitialRoom());
+
+  const handleRoomChange = (nextRoom: string) => {
+    const normalized = nextRoom.toUpperCase();
+    setRoom(normalized);
+    try {
+      localStorage.setItem('musicrydme_room', normalized);
+    } catch {
+      // ignore
+    }
+  };
   const [gasStatus, setGasStatus] = useState<GasConnectionStatus>('checking');
   const [gasMessage, setGasMessage] = useState('서버 연결 확인 중...');
 
@@ -140,11 +166,11 @@ export default function App() {
 
       <main style={{ flex: 1 }}>
         {role === 'student' ? (
-          <StudentView room={room} onRoomChange={setRoom} gasStatus={gasStatus} />
+          <StudentView room={room} onRoomChange={handleRoomChange} gasStatus={gasStatus} />
         ) : (
           <TeacherView
             room={room}
-            onRoomChange={setRoom}
+            onRoomChange={handleRoomChange}
             gasStatus={gasStatus}
             onRecheckGas={checkGas}
           />
