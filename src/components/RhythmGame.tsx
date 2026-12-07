@@ -21,17 +21,18 @@ import {
 import { WeakMeasureStat } from '../services/gasClient';
 import { InstrumentPadDeck, RECORDER_FINGERING } from './InstrumentDecks';
 import {
+  DEFAULT_THUMB_CONFIG,
   drawRecorderCenterOutCanvas,
   getRequiredRecorderSlots,
   isExactRecorderFingeringMatch,
   RECORDER_KEY_TO_SLOT,
   RECORDER_LEFT_PADS,
   RECORDER_RIGHT_PADS,
-  RecorderCenterOverlay,
+  RecorderErgonomicStage,
   RecorderJudgeFx,
   RecorderParticle,
-  RecorderSidePadColumn,
   spawnRecorderSlotParticles,
+  ThumbPositionConfig,
 } from './RecorderFingeringStage';
 
 export interface GameFinishedStats {
@@ -131,8 +132,24 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   const [showFingeringChart, setShowFingeringChart] = useState(false);
   const [recorderLockMode, setRecorderLockMode] = useState(false);
   const [recorderHeldSlots, setRecorderHeldSlots] = useState<Set<number>>(() => new Set());
+  const [thumbConfig, setThumbConfig] = useState<ThumbPositionConfig>(() => {
+    try {
+      const raw = localStorage.getItem('musicrydme_recorder_thumb');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ThumbPositionConfig>;
+        return {
+          offsetY: typeof parsed.offsetY === 'number' ? parsed.offsetY : DEFAULT_THUMB_CONFIG.offsetY,
+          shiftX: typeof parsed.shiftX === 'number' ? parsed.shiftX : DEFAULT_THUMB_CONFIG.shiftX,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_THUMB_CONFIG;
+  });
   const recorderSystemRef = useRef<'german' | 'baroque'>(recorderSystem);
   const recorderLockModeRef = useRef<boolean>(recorderLockMode);
+  const thumbConfigRef = useRef<ThumbPositionConfig>(thumbConfig);
   const recorderHeldRef = useRef<Set<number>>(new Set());
   const activePointersRef = useRef<Map<number, number>>(new Map());
   const activeKeysRef = useRef<Set<number>>(new Set());
@@ -141,6 +158,15 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   useEffect(() => {
     recorderSystemRef.current = recorderSystem;
   }, [recorderSystem]);
+
+  useEffect(() => {
+    thumbConfigRef.current = thumbConfig;
+    try {
+      localStorage.setItem('musicrydme_recorder_thumb', JSON.stringify(thumbConfig));
+    } catch {
+      // ignore
+    }
+  }, [thumbConfig]);
 
   useEffect(() => {
     recorderLockModeRef.current = recorderLockMode;
@@ -169,6 +195,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     countdown: 4 as number | null,
     progressPct: 0,
     upcomingNote: (myNotes[0] || null) as ScheduledNote | null,
+    nextNote: (myNotes[1] || null) as ScheduledNote | null,
   });
 
   const [pressedLanes, setPressedLanes] = useState<boolean[]>(() =>
@@ -552,6 +579,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           spawnRecorderSlotParticles(
             canvasRef.current,
             requiredSlots,
+            thumbConfigRef.current,
             isPerfect ? '#fde047' : '#38bdf8',
             st.recorderParticles
           );
@@ -804,6 +832,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             myNotes,
             noteStatus: st.noteStatus,
             system: recorderSystemRef.current,
+            thumbConfig: thumbConfigRef.current,
             slotFlash: st.recorderSlotFlash,
             heldSlots: recorderHeldRef.current,
             particles: st.recorderParticles,
@@ -1032,10 +1061,14 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         lastHudUpdate = perfNow;
         const mIdx = Math.min(built.measures.length - 1, Math.max(0, Math.floor(nowBeat / 4)));
         const mMeta = built.measures[mIdx];
-        const upcoming =
-          myNotes.find(
-            (n) => st.noteStatus.get(n.id) === 'pending' && n.absBeat >= nowBeat - 0.15
-          ) || null;
+        const upcomingIdx = myNotes.findIndex(
+          (n) => st.noteStatus.get(n.id) === 'pending' && n.absBeat >= nowBeat - 0.15
+        );
+        const upcoming = upcomingIdx >= 0 ? myNotes[upcomingIdx] : null;
+        const nextNote =
+          upcomingIdx >= 0 && upcomingIdx + 1 < myNotes.length
+            ? myNotes[upcomingIdx + 1]
+            : null;
 
         setHud({
           score: st.score,
@@ -1051,6 +1084,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           countdown: nowBeat < 0 ? Math.min(4, Math.max(1, Math.ceil(-nowBeat))) : null,
           progressPct: Math.min(100, Math.max(0, (nowBeat / built.totalBeats) * 100)),
           upcomingNote: upcoming,
+          nextNote,
         });
       }
 
@@ -1081,6 +1115,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   ]);
 
   const activeRecorderPitch = hud.upcomingNote?.pitches[0] || 'G4';
+  const nextRecorderPitch = hud.nextNote?.pitches[0] || null;
   const activeRecorderRequiredSlots = useMemo(
     () =>
       isRecorder ? getRequiredRecorderSlots(activeRecorderPitch, recorderSystem) : [],
@@ -1088,6 +1123,9 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
   );
   const activeRecorderLabel =
     RECORDER_FINGERING[activeRecorderPitch]?.label || hud.upcomingNote?.solfege || '솔';
+  const nextRecorderLabel = nextRecorderPitch
+    ? RECORDER_FINGERING[nextRecorderPitch]?.label || hud.nextNote?.solfege || nextRecorderPitch
+    : null;
 
   return (
     <div className="game-shell">
@@ -1372,74 +1410,32 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         </div>
       </div>
 
-      {/* 중앙 무대: 리코더는 좌측 5개 패드(왼손) - 중앙 실물 리코더 - 우측 4개 패드(오른손) */}
+      {/* 중앙 무대: 리코더는 좌하단(왼손 5개) - 중앙(아래=취구 동기화 리코더) - 우상단(오른손 4개) */}
       {isRecorder ? (
         <>
-          <div
-            style={{
-              flex: 1,
-              minHeight: 280,
-              width: '100%',
-              maxWidth: 1120,
-              margin: '0 auto',
-              padding: '4px 6px 6px',
-              display: 'flex',
-              alignItems: 'stretch',
-              gap: 0,
-              overflow: 'hidden',
-            }}
-          >
-            {/* 좌측 5개 왼손 지공 패드 */}
-            <RecorderSidePadColumn
-              pads={RECORDER_LEFT_PADS}
-              heldSlots={recorderHeldSlots}
-              requiredSlots={activeRecorderRequiredSlots}
-              lockMode={recorderLockMode}
-              onPointerDownPad={handleRecorderPointerDown}
-              onPointerUpPad={handleRecorderPointerUp}
-            />
-
-            {/* 중앙: 좌/우 방사형 노트 캔버스 + 실제 리코더 사진 오버레이 */}
-            <div
-              style={{
-                position: 'relative',
-                flex: 1,
-                minWidth: 160,
-                overflow: 'hidden',
-                borderTop: '1px solid rgba(148,163,184,0.18)',
-                borderBottom: '1px solid rgba(148,163,184,0.18)',
-              }}
-            >
-              <canvas
-                ref={canvasRef}
-                style={{ width: '100%', height: '100%', display: 'block' }}
-              />
-              <RecorderCenterOverlay
-                activePitch={activeRecorderPitch}
-                system={recorderSystem}
-                heldSlots={recorderHeldSlots}
-                onToggleSystem={() =>
-                  setRecorderSystem((s) => (s === 'german' ? 'baroque' : 'german'))
-                }
-                onOpenChart={() => setShowFingeringChart(true)}
-              />
-            </div>
-
-            {/* 우측 4개 오른손 지공 패드 */}
-            <RecorderSidePadColumn
-              pads={RECORDER_RIGHT_PADS}
-              heldSlots={recorderHeldSlots}
-              requiredSlots={activeRecorderRequiredSlots}
-              lockMode={recorderLockMode}
-              onPointerDownPad={handleRecorderPointerDown}
-              onPointerUpPad={handleRecorderPointerUp}
-            />
-          </div>
+          <RecorderErgonomicStage
+            canvasRef={canvasRef}
+            activePitch={activeRecorderPitch}
+            nextPitch={nextRecorderPitch}
+            activeSolfege={activeRecorderLabel}
+            nextSolfege={nextRecorderLabel}
+            system={recorderSystem}
+            lockMode={recorderLockMode}
+            thumbConfig={thumbConfig}
+            heldSlots={recorderHeldSlots}
+            onChangeThumbConfig={setThumbConfig}
+            onToggleSystem={() =>
+              setRecorderSystem((s) => (s === 'german' ? 'baroque' : 'german'))
+            }
+            onOpenChart={() => setShowFingeringChart(true)}
+            onPointerDownPad={handleRecorderPointerDown}
+            onPointerUpPad={handleRecorderPointerUp}
+          />
 
           {/* 리코더 하단 운지 요약 안내 바 */}
           <div
             style={{
-              maxWidth: 1120,
+              maxWidth: 1140,
               width: '100%',
               margin: '0 auto',
               padding: '4px 12px 8px',
@@ -1453,7 +1449,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             }}
           >
             <div>
-              🎯 다음 음 <strong style={{ color: '#fde047' }}>{activeRecorderLabel}</strong> 막을 구멍:{' '}
+              🎯 지금 음 <strong style={{ color: '#fde047' }}>{activeRecorderLabel}</strong> 막을 구멍:{' '}
               <strong style={{ color: '#34d399' }}>
                 {activeRecorderRequiredSlots
                   .map((s) =>
@@ -1462,9 +1458,14 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
                   .join(' · ')}{' '}
                 ({activeRecorderRequiredSlots.length}개)
               </strong>
+              {nextRecorderLabel && (
+                <span style={{ marginLeft: 10, color: '#7dd3fc' }}>
+                  ▶ 다음 음: <strong>{nextRecorderLabel}</strong>
+                </span>
+              )}
             </div>
             <div style={{ color: '#94a3b8', fontSize: 11 }}>
-              키보드 왼손 <strong>Q A S D F</strong> · 오른손 <strong>J K L ;</strong> (태블릿은 양손 동시 터치)
+              키보드 좌하단(왼손) <strong>F·D·S·A·Q</strong> · 우상단(오른손) <strong>;·L·K·J</strong>
             </div>
           </div>
         </>
