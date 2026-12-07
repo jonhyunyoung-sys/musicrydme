@@ -19,7 +19,12 @@ import {
   TRACK_MODE_OPTIONS,
 } from '../audio/textbookAudio';
 import { WeakMeasureStat } from '../services/gasClient';
-import { InstrumentPadDeck, RECORDER_FINGERING } from './InstrumentDecks';
+import {
+  ACCORDION_WHITE,
+  RECORDER_FINGERING,
+  SyncedInstrumentStage,
+  XYLO_BARS,
+} from './InstrumentDecks';
 import {
   DEFAULT_THUMB_CONFIG,
   drawRecorderCenterOutCanvas,
@@ -331,7 +336,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const laneW = canvas.width / meta.laneCount;
-    const cy = canvas.height * 0.85;
+    const cy = canvas.height * 0.88;
     for (const lane of lanes) {
       const cx = lane * laneW + laneW / 2;
       for (let i = 0; i < 12; i++) {
@@ -811,14 +816,11 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
       // 3. Canvas 렌더링
       const canvas = canvasRef.current;
       if (canvas) {
-        const parent = canvas.parentElement;
-        if (parent) {
-          const targetW = parent.clientWidth;
-          const targetH = parent.clientHeight;
-          if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = targetW;
-            canvas.height = targetH;
-          }
+        const targetW = canvas.clientWidth || canvas.parentElement?.clientWidth || 0;
+        const targetH = canvas.clientHeight || canvas.parentElement?.clientHeight || 0;
+        if (targetW > 0 && targetH > 0 && (canvas.width !== targetW || canvas.height !== targetH)) {
+          canvas.width = targetW;
+          canvas.height = targetH;
         }
         const ctx = canvas.getContext('2d');
         if (ctx && isRecorder) {
@@ -842,22 +844,48 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         } else if (ctx) {
           const W = canvas.width;
           const H = canvas.height;
-          const hitY = H * 0.85;
+          const hitY = H * 0.88;
           const laneCount = meta.laneCount;
           const laneW = W / laneCount;
           const pxPerBeat = (hitY - 12) / VISIBLE_BEATS_AHEAD;
 
+          const getSyncedLaneColor = (lIdx: number, isFSharp = false) => {
+            if (instrument === 'xylophone') return XYLO_BARS[lIdx]?.color || '#38bdf8';
+            if (instrument === 'accordion') {
+              return isFSharp ? '#10b981' : ACCORDION_WHITE[lIdx]?.color || '#38bdf8';
+            }
+            if (instrument === 'snare_drum') return lIdx === 0 ? '#a855f7' : '#38bdf8';
+            return '#ec4899';
+          };
+
+          const getSyncedNoteX = (note: ScheduledNote, lIdx: number, pIdx: number) => {
+            const pitch = note.pitches[pIdx];
+            const isFSharp =
+              instrument === 'accordion' &&
+              lIdx === 3 &&
+              (pitch === 'F#4' || note.pitches.includes('F#4'));
+            return isFSharp ? 4 * laneW : lIdx * laneW + laneW / 2;
+          };
+
           ctx.clearRect(0, 0, W, H);
 
-          // 레인 배경 & 플래시
+          // 레인 배경 & 하단 건반/음판/북면 수직 동기화 가이드
           for (let i = 0; i < laneCount; i++) {
-            ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 23, 42, 0.72)' : 'rgba(30, 41, 59, 0.56)';
+            const laneAccent = getSyncedLaneColor(i, false);
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 23, 42, 0.78)' : 'rgba(30, 41, 59, 0.62)';
             ctx.fillRect(i * laneW, 0, laneW, H);
+
+            // 실로폰/아코디언/드럼 각 레인 하단에 악기 건반 색 은은하게 반영
+            const tintGrad = ctx.createLinearGradient(0, hitY - 90, 0, H);
+            tintGrad.addColorStop(0, 'rgba(0,0,0,0)');
+            tintGrad.addColorStop(1, `${laneAccent}22`);
+            ctx.fillStyle = tintGrad;
+            ctx.fillRect(i * laneW, hitY - 90, laneW, H - (hitY - 90));
 
             if (st.laneFlash[i] > 0.01) {
               const grad = ctx.createLinearGradient(0, hitY - 180, 0, H);
               grad.addColorStop(0, 'rgba(250, 204, 21, 0)');
-              grad.addColorStop(1, `rgba(250, 204, 21, ${0.38 * st.laneFlash[i]})`);
+              grad.addColorStop(1, `rgba(250, 204, 21, ${0.42 * st.laneFlash[i]})`);
               ctx.fillStyle = grad;
               ctx.fillRect(i * laneW, hitY - 180, laneW, H - (hitY - 180));
               st.laneFlash[i] *= 0.84;
@@ -866,20 +894,35 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             if (st.laneErrorFlash[i] > 0.01) {
               const errGrad = ctx.createLinearGradient(0, hitY - 180, 0, H);
               errGrad.addColorStop(0, 'rgba(244, 63, 94, 0)');
-              errGrad.addColorStop(1, `rgba(244, 63, 94, ${0.46 * st.laneErrorFlash[i]})`);
+              errGrad.addColorStop(1, `rgba(244, 63, 94, ${0.48 * st.laneErrorFlash[i]})`);
               ctx.fillStyle = errGrad;
               ctx.fillRect(i * laneW, hitY - 180, laneW, H - (hitY - 180));
               st.laneErrorFlash[i] *= 0.84;
             }
 
             if (i > 0) {
-              ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
               ctx.lineWidth = 1;
               ctx.beginPath();
               ctx.moveTo(i * laneW, 0);
               ctx.lineTo(i * laneW, H);
               ctx.stroke();
             }
+          }
+
+          // 아코디언 파#(F#4) 검은건반 수직 동기화 가이드 띠 (정확히 x = 4 * laneW = 66.66%!)
+          if (instrument === 'accordion') {
+            const fSharpX = 4 * laneW;
+            const bkW = Math.min(40, Math.max(26, laneW * 0.48));
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.1)';
+            ctx.fillRect(fSharpX - bkW / 2, 0, bkW, H);
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.4)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(fSharpX, 0);
+            ctx.lineTo(fSharpX, H);
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
 
           // 마디선 & 박자선
@@ -908,9 +951,9 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             }
           }
 
-          // 판정선
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.18)';
-          ctx.fillRect(0, hitY - 14, W, 28);
+          // 판정선 + 각 건반/음판/북면 중앙 타겟 표식
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+          ctx.fillRect(0, hitY - 13, W, 26);
           ctx.strokeStyle = '#fde047';
           ctx.lineWidth = 3;
           ctx.beginPath();
@@ -918,7 +961,18 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           ctx.lineTo(W, hitY);
           ctx.stroke();
 
-          // 노트 렌더링 (화음 노트는 해당하는 모든 건반/음판 레인에 동시 표시 + 연결바!)
+          for (let i = 0; i < laneCount; i++) {
+            const cx = i * laneW + laneW / 2;
+            ctx.fillStyle = getSyncedLaneColor(i, false);
+            ctx.beginPath();
+            ctx.arc(cx, hitY, instrument === 'bass_drum' ? 9 : 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+
+          // 노트 렌더링 (하단 건반/음판/북면 중앙 X좌표와 0px 오차 동기화!)
           for (const note of myNotes) {
             const status = st.noteStatus.get(note.id);
             if (status === 'perfect' || status === 'good') continue;
@@ -927,7 +981,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             if (beatsUntil + note.dur < -0.6) continue;
 
             const yHead = hitY - beatsUntil * pxPerBeat;
-            const padX = laneCount >= 6 ? 4 : 10;
+            const padX = laneCount >= 6 ? 4 : 12;
             const noteW = Math.max(24, laneW - padX * 2);
             const pillH = laneCount >= 6 ? 34 : 38;
 
@@ -936,8 +990,12 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
 
             // 화음(2개 이상 레인) 연결 빔
             if (note.hitLanes.length >= 2) {
-              const x1 = note.hitLanes[0] * laneW + laneW / 2;
-              const x2 = note.hitLanes[note.hitLanes.length - 1] * laneW + laneW / 2;
+              const x1 = getSyncedNoteX(note, note.hitLanes[0], 0);
+              const x2 = getSyncedNoteX(
+                note,
+                note.hitLanes[note.hitLanes.length - 1],
+                note.hitLanes.length - 1
+              );
               ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
               ctx.lineWidth = 6;
               ctx.beginPath();
@@ -947,34 +1005,56 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
             }
 
             note.hitLanes.forEach((lIdx, pIdx) => {
-              const xLeft = lIdx * laneW + padX;
+              const pitch = note.pitches[pIdx];
+              const isFSharp =
+                instrument === 'accordion' &&
+                lIdx === 3 &&
+                (pitch === 'F#4' || note.pitches.includes('F#4'));
+              const centerX = getSyncedNoteX(note, lIdx, pIdx);
+              const drawW = isFSharp ? Math.max(30, Math.min(44, laneW * 0.65)) : noteW;
+              const xLeft = centerX - drawW / 2;
+              const syncedColor = getSyncedLaneColor(lIdx, isFSharp);
+
               // 긴 음 꼬리
               if (note.dur >= 1.25 && meta.kind === 'melodic') {
                 const tailH = Math.max(16, (note.dur - 0.15) * pxPerBeat);
                 const yTop = yHead - tailH;
-                ctx.fillStyle = `${note.color}55`;
-                ctx.strokeStyle = `${note.color}cc`;
+                ctx.fillStyle = `${syncedColor}55`;
+                ctx.strokeStyle = `${syncedColor}cc`;
                 ctx.lineWidth = 2;
-                const tailX = xLeft + noteW * 0.22;
-                const tailW = noteW * 0.56;
+                const tailW = drawW * 0.54;
                 ctx.beginPath();
-                ctx.roundRect(tailX, yTop, tailW, tailH, 8);
+                ctx.roundRect(centerX - tailW / 2, yTop, tailW, tailH, 8);
                 ctx.fill();
                 ctx.stroke();
               }
 
-              // 노트 헤드
-              ctx.fillStyle = note.color;
-              ctx.shadowColor = note.color;
-              ctx.shadowBlur = 10;
-              ctx.beginPath();
-              ctx.roundRect(xLeft, yHead - pillH / 2, noteW, pillH, 10);
-              ctx.fill();
-              ctx.shadowBlur = 0;
+              // 드럼(작은북/큰북)은 원형 북 타격 노트로, 아코디언/실로폰은 건반 폭에 딱 맞는 막대형 노트로 렌더링
+              if (instrument === 'snare_drum' || instrument === 'bass_drum') {
+                const r = instrument === 'bass_drum' ? 28 : 24;
+                ctx.fillStyle = syncedColor;
+                ctx.shadowColor = syncedColor;
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.arc(centerX, yHead, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = '#fde047';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+              } else {
+                ctx.fillStyle = syncedColor;
+                ctx.shadowColor = syncedColor;
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.roundRect(xLeft, yHead - pillH / 2, drawW, pillH, 10);
+                ctx.fill();
+                ctx.shadowBlur = 0;
 
-              ctx.strokeStyle = 'rgba(255,255,255,0.88)';
-              ctx.lineWidth = 2;
-              ctx.stroke();
+                ctx.strokeStyle = isFSharp ? '#fde047' : 'rgba(255,255,255,0.9)';
+                ctx.lineWidth = isFSharp ? 2.5 : 2;
+                ctx.stroke();
+              }
 
               // 계이름 또는 드럼 라벨
               const parts = note.solfege.split('·');
@@ -985,13 +1065,15 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
                     : '오'
                   : instrument === 'bass_drum'
                   ? '둥!'
+                  : isFSharp
+                  ? '파#'
                   : parts[pIdx] || note.solfege;
 
               ctx.fillStyle = '#ffffff';
-              ctx.font = `800 ${laneCount >= 6 ? 13 : 16}px "Noto Sans KR", sans-serif`;
+              ctx.font = `900 ${laneCount >= 6 ? 13 : 16}px "Noto Sans KR", sans-serif`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(label, xLeft + noteW / 2, yHead + 1);
+              ctx.fillText(label, centerX, yHead + 1);
             });
 
             ctx.restore();
@@ -1470,44 +1552,14 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           </div>
         </>
       ) : (
-        <>
-          <div
-            style={{
-              flex: 1,
-              minHeight: 200,
-              width: '100%',
-              maxWidth: 780,
-              margin: '0 auto',
-              padding: '0 8px',
-              display: 'flex',
-              gap: 8,
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              className="game-canvas-wrap"
-              style={{
-                maxWidth: 'none',
-                margin: 0,
-                borderRadius: 14,
-                border: '1px solid rgba(148,163,184,0.16)',
-              }}
-            >
-              <canvas
-                ref={canvasRef}
-                style={{ width: '100%', height: '100%', display: 'block' }}
-              />
-            </div>
-          </div>
-
-          {/* 하단 실제 악기 패드 (아코디언 / 실로폰 / 작은북 / 큰북) */}
-          <InstrumentPadDeck
-            instrument={instrument}
-            pressedLanes={pressedLanes}
-            upcomingNote={hud.upcomingNote}
-            onHitLane={handleLaneHit}
-          />
-        </>
+        <SyncedInstrumentStage
+          instrument={instrument}
+          canvasRef={canvasRef}
+          pressedLanes={pressedLanes}
+          upcomingNote={hud.upcomingNote}
+          nextNote={hud.nextNote}
+          onHitLane={handleLaneHit}
+        />
       )}
 
       {/* 교과서 소프라노 리코더 운지표 팝업 */}
