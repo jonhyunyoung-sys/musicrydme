@@ -63,7 +63,7 @@ interface RhythmGameProps {
 }
 
 interface JudgeFx {
-  text: 'PERFECT' | 'GOOD' | 'MISS';
+  text: string;
   sub?: string;
   color: string;
   lane: number;
@@ -188,6 +188,13 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     judgeFx: [] as JudgeFx[],
     particles: [] as Particle[],
     laneFlash: Array(meta.laneCount).fill(0) as number[],
+    laneErrorFlash: Array(meta.laneCount).fill(0) as number[],
+    lastEmptyHitAtMs: 0,
+    lastChordHit: null as {
+      hitLanes: number[];
+      usedLanes: Set<number>;
+      hitAtMs: number;
+    } | null,
     recorderSlotFlash: Array(9).fill(0) as number[],
     recorderParticles: [] as RecorderParticle[],
     recorderJudgeFx: [] as RecorderJudgeFx[],
@@ -220,6 +227,10 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
     st.weakMeasures = {};
     st.judgeFx = [];
     st.particles = [];
+    st.laneFlash = Array(meta.laneCount).fill(0);
+    st.laneErrorFlash = Array(meta.laneCount).fill(0);
+    st.lastEmptyHitAtMs = 0;
+    st.lastChordHit = null;
     st.recorderSlotFlash = Array(9).fill(0);
     st.recorderParticles = [];
     st.recorderJudgeFx = [];
@@ -321,7 +332,6 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
         handleManualUnlockAudio();
       }
 
-      st.laneFlash[laneIdx] = 1;
       setPressedLanes((prev) => {
         const next = [...prev];
         next[laneIdx] = true;
@@ -336,6 +346,7 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
       }, 115);
 
       const nowBeat = st.currentBeat;
+      const nowPerf = performance.now();
 
       let bestNote: ScheduledNote | null = null;
       let bestAbsDiff = Infinity;
@@ -354,12 +365,23 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
       }
 
       if (bestNote) {
+        st.laneFlash[laneIdx] = 1;
         const isPerfect = bestAbsDiff <= PERFECT_MS;
         const verdict = isPerfect ? 'perfect' : 'good';
         st.noteStatus.set(bestNote.id, verdict);
         st.offsetsMs.push(bestSignedDiff);
         st.combo += 1;
         if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+
+        // 2음 화음(아코디언·실로폰) 동시 입력 시 두 번째 손가락을 감점하지 않도록 보호
+        st.lastChordHit =
+          bestNote.hitLanes.length >= 2
+            ? {
+                hitLanes: bestNote.hitLanes,
+                usedLanes: new Set([laneIdx]),
+                hitAtMs: nowPerf,
+              }
+            : null;
 
         const comboBonus = Math.min(40, Math.floor(st.combo / 5) * 10);
         if (isPerfect) {
@@ -392,15 +414,48 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
           sub: timingHint,
           color: isPerfect ? '#fde047' : '#38bdf8',
           lane: bestNote.lane,
-          createdAt: performance.now(),
+          createdAt: nowPerf,
         });
         spawnParticles(bestNote.hitLanes, isPerfect ? '#fde047' : '#38bdf8');
-      } else if (st.hitSoundOn) {
-        // 빈 타격 시에도 악기 터치 반응음
-        if (instrument === 'snare_drum') {
-          ensembleSynth.playNote('snare_drum', ['SNARE'], 0.1, 0.35);
-        } else if (instrument === 'bass_drum') {
-          ensembleSynth.playNote('bass_drum', ['BASS'], 0.22, 0.45);
+      } else {
+        // 방금 친 2음 화음의 두 번째 건반/음판 동시 입력은 정상 처리(감점 없음)
+        const isSecondChordFinger =
+          st.lastChordHit !== null &&
+          nowPerf - st.lastChordHit.hitAtMs <= 165 &&
+          st.lastChordHit.hitLanes.includes(laneIdx) &&
+          !st.lastChordHit.usedLanes.has(laneIdx);
+
+        if (isSecondChordFinger && st.lastChordHit) {
+          st.lastChordHit.usedLanes.add(laneIdx);
+          st.laneFlash[laneIdx] = 0.85;
+          return;
+        }
+
+        // 곡 연주 중(전주 종료 이후) 노트가 없는데 난타/오입력하면 점수 감점 & 콤보 초기화
+        if (nowBeat >= -0.35) {
+          const isRapidSpam = nowPerf - st.lastEmptyHitAtMs <= 650;
+          const penalty = isRapidSpam ? 50 : 30;
+          st.lastEmptyHitAtMs = nowPerf;
+          st.score = Math.max(0, st.score - penalty);
+          st.combo = 0;
+          st.laneErrorFlash[laneIdx] = 1;
+          st.judgeFx.push({
+            text: isRapidSpam ? '난타 -50' : '빈 타격 -30',
+            sub: '노트에 맞춰 쳐요!',
+            color: '#fb7185',
+            lane: laneIdx,
+            createdAt: nowPerf,
+          });
+        } else {
+          st.laneFlash[laneIdx] = 0.6;
+        }
+
+        if (st.hitSoundOn) {
+          if (instrument === 'snare_drum') {
+            ensembleSynth.playNote('snare_drum', ['SNARE'], 0.08, 0.25);
+          } else if (instrument === 'bass_drum') {
+            ensembleSynth.playNote('bass_drum', ['BASS'], 0.18, 0.35);
+          }
         }
       }
     },
@@ -777,6 +832,15 @@ export const RhythmGame: React.FC<RhythmGameProps> = ({
               ctx.fillStyle = grad;
               ctx.fillRect(i * laneW, hitY - 180, laneW, H - (hitY - 180));
               st.laneFlash[i] *= 0.84;
+            }
+
+            if (st.laneErrorFlash[i] > 0.01) {
+              const errGrad = ctx.createLinearGradient(0, hitY - 180, 0, H);
+              errGrad.addColorStop(0, 'rgba(244, 63, 94, 0)');
+              errGrad.addColorStop(1, `rgba(244, 63, 94, ${0.46 * st.laneErrorFlash[i]})`);
+              ctx.fillStyle = errGrad;
+              ctx.fillRect(i * laneW, hitY - 180, laneW, H - (hitY - 180));
+              st.laneErrorFlash[i] *= 0.84;
             }
 
             if (i > 0) {
